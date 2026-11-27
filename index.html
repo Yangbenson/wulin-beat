@@ -1,0 +1,2279 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>武林節拍</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@700&family=Noto+Sans+TC:wght@400;500;700&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* layout: full-bleed stage (painted sky + silhouette layer), beat readout top, control deck docked at the bottom */
+  --bg: #0b0a0c;
+  --panel: rgba(18, 15, 17, 0.84);
+  --line: rgba(255, 236, 214, 0.18);
+  --ink: #f3ebe0;
+  --mute: #aea296;
+  --seal: #c8372a;
+  --jade: #8fc9b0;
+  --font-display: 'Unbounded', 'Noto Sans TC', system-ui, sans-serif;
+  --font-body: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+  --font-brush: 'LXGW WenKai TC', 'DFKai-SB', 'BiauKai', 'KaiTi', serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.5; overflow: hidden; }
+#stage { position: absolute; inset: 0; }
+#stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#stage #fg { display: none; }   /* drawn off-screen, then brushed onto the sky by the shader */
+
+.readout {
+  position: absolute; top: 16px; left: 16px; right: 16px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px;
+  pointer-events: none;
+}
+.plate { background: rgba(11, 10, 12, 0.62); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.brand h1 { margin: 0; font-family: var(--font-brush); font-weight: 700; font-size: 22px; letter-spacing: 0.12em; }
+.brand p { margin: 0; color: var(--mute); font-size: 12px; }
+.bpm { display: flex; align-items: center; gap: 14px; }
+.bpm-num { font-family: var(--font-display); font-weight: 700; font-size: 36px; line-height: 1; font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; transition: color 0.12s; }
+.bpm-num.hit { color: var(--seal); }
+.bpm-side { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.bpm-label { font-size: 11px; letter-spacing: 0.14em; color: var(--mute); }
+.dots { display: flex; gap: 6px; }
+.dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line); }
+.dots i.on { background: var(--seal); border-color: var(--seal); box-shadow: 0 0 12px var(--seal); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--mute); white-space: nowrap; }
+.chip[data-s="break"] { color: #9fc4ff; border-color: #5d86c9; }
+.chip[data-s="build"] { color: #ffd27a; border-color: #c99a3a; }
+.chip[data-s="drop"] { color: #fff; background: var(--seal); border-color: var(--seal); font-weight: 700; }
+
+.deck {
+  position: absolute; left: 16px; right: 16px; bottom: 16px;
+  max-height: calc(100% - 120px); overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px;
+  display: flex; flex-direction: column; gap: 12px;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  transition: opacity 0.25s, transform 0.25s;
+}
+body.hide-ui .deck, body.hide-ui .readout { opacity: 0; pointer-events: none; transform: translateY(8px); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.row.source { justify-content: space-between; }
+.group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.group-label { font-size: 12px; letter-spacing: 0.1em; color: var(--mute); min-width: 3em; }
+
+button, .filebtn, select {
+  font: inherit; color: var(--ink); background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; cursor: pointer; min-height: 38px;
+}
+select option { background: #1a1618; color: var(--ink); }
+button:hover, .filebtn:hover, select:hover { background: rgba(255, 255, 255, 0.12); }
+button:focus-visible, .filebtn:focus-within, select:focus-visible, input:focus-visible { outline: 2px solid var(--jade); outline-offset: 2px; }
+button.primary { background: var(--seal); border-color: var(--seal); color: #fff; font-weight: 700; }
+button.primary:hover { background: #dc4a3c; }
+button:disabled { opacity: 0.4; cursor: default; }
+.filebtn { display: inline-flex; align-items: center; position: relative; overflow: hidden; }
+.filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.scene { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 9px; padding-left: 9px; background: rgba(255, 255, 255, 0.06); }
+.scene .scene-btn { border: 0; background: transparent; min-height: 36px; padding: 8px 11px 8px 7px; }
+.scene .scene-btn:hover { background: transparent; text-decoration: underline; }
+.scene.off { background: transparent; }
+.scene.off .scene-btn { color: var(--mute); }
+.scene.current { background: rgba(143, 201, 176, 0.22); border-color: var(--jade); }
+#dev { max-width: 220px; }
+.status { color: var(--mute); font-size: 12px; min-width: 0; overflow-wrap: anywhere; flex: 1 1 180px; }
+.status b { color: var(--ink); font-weight: 500; }
+.seek { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; min-width: 0; }
+.seek input { flex: 1; min-width: 0; }
+.time { font-variant-numeric: tabular-nums; color: var(--mute); font-size: 12px; white-space: nowrap; }
+label.ctl { display: flex; align-items: center; gap: 8px; color: var(--mute); font-size: 12px; }
+label.ctl input[type="range"] { width: 110px; }
+label.tick { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; min-height: 36px; cursor: pointer; }
+input[type="range"] { accent-color: var(--seal); }
+input[type="checkbox"] { accent-color: var(--jade); width: 16px; height: 16px; }
+.meter { display: flex; align-items: center; gap: 10px; }
+.meter canvas { width: 200px; height: 40px; border: 1px solid var(--line); border-radius: 8px; background: rgba(0, 0, 0, 0.35); }
+.meter span { font-size: 11px; color: var(--mute); max-width: 16ch; }
+.note { margin: 0; color: var(--mute); font-size: 11px; }
+.drop { position: absolute; inset: 12px; border: 2px dashed var(--jade); border-radius: 18px; display: none; align-items: center; justify-content: center; font-family: var(--font-brush); font-size: 22px; background: rgba(11, 10, 12, 0.7); }
+body.dragging .drop { display: flex; }
+.fatal { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+@media (max-width: 560px) {
+  .bpm-num { font-size: 28px; }
+  .meter span { display: none; }
+  .meter canvas { width: 140px; }
+  label.ctl input[type="range"] { width: 90px; }
+  .deck { padding: 12px; gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .deck { transition: none; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl" aria-label="兩個水墨武者照著節拍過招的畫面"></canvas>
+  <canvas id="fg" aria-hidden="true"></canvas>
+</div>
+
+<div class="readout">
+  <div class="brand plate">
+    <h1>武林節拍</h1>
+    <p>兩個剪影武者，照著拍子過招。</p>
+  </div>
+  <div class="bpm plate">
+    <div class="bpm-side">
+      <span class="bpm-label">BPM</span>
+      <div class="dots" id="dots"><i></i><i></i><i></i><i></i></div>
+      <div class="chips"><span class="chip" id="sec" data-s="full">預覽</span><span class="chip" id="matchChip" hidden>少林棍 對 武當劍</span></div>
+    </div>
+    <div class="bpm-num" id="bpm">--</div>
+  </div>
+</div>
+
+<div class="deck" id="deck">
+  <div class="row source">
+    <div class="group">
+      <button class="primary" id="sysBtn" type="button">跟著電腦聲音</button>
+      <button id="micBtn" type="button">音訊輸入裝置</button>
+      <select id="dev" aria-label="選擇音訊輸入裝置" hidden></select>
+      <button id="demoBtn" type="button">播放示範節拍</button>
+      <label class="filebtn">載入音檔<input id="file" type="file" accept="audio/*,video/mp4"></label>
+      <button id="playBtn" type="button" disabled>播放</button>
+      <button id="fsBtn" type="button">全螢幕</button>
+      <button id="hideBtn" type="button">隱藏面板</button>
+    </div>
+    <div class="status" id="status">尚未播放，現在是預覽畫面。</div>
+  </div>
+
+  <div class="row">
+    <div class="seek">
+      <input id="seek" type="range" min="0" max="1000" value="0" disabled aria-label="播放位置">
+      <span class="time" id="time">0:00 / 0:00</span>
+    </div>
+    <label class="ctl">音量<input id="vol" type="range" min="0" max="100" value="80"></label>
+    <div class="meter">
+      <canvas id="meter" width="400" height="80" aria-label="低頻能量與偵測門檻"></canvas>
+      <span>低頻瞬間變化，橫線是門檻</span>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="group" role="group" aria-label="背景">
+      <span class="group-label">背景</span>
+      <span class="scene" data-pill="4"><input type="checkbox" id="bg4" data-bg="4" checked aria-label="輪播包含墨山"><button class="scene-btn" type="button" data-scene="4">墨山</button></span>
+      <span class="scene" data-pill="3"><input type="checkbox" id="bg3" data-bg="3" checked aria-label="輪播包含潑墨"><button class="scene-btn" type="button" data-scene="3">潑墨</button></span>
+      <span class="scene" data-pill="0"><input type="checkbox" id="bg0" data-bg="0" checked aria-label="輪播包含寺廟"><button class="scene-btn" type="button" data-scene="0">寺廟</button></span>
+      <span class="scene" data-pill="1"><input type="checkbox" id="bg1" data-bg="1" checked aria-label="輪播包含山林"><button class="scene-btn" type="button" data-scene="1">山林</button></span>
+      <span class="scene" data-pill="2"><input type="checkbox" id="bg2" data-bg="2" checked aria-label="輪播包含光柱"><button class="scene-btn" type="button" data-scene="2">光柱</button></span>
+    </div>
+    <div class="group" role="group" aria-label="派系">
+      <span class="group-label">派系</span>
+      <label class="tick"><input type="checkbox" id="sc0" data-school="0" checked>少林棍</label>
+      <label class="tick"><input type="checkbox" id="sc1" data-school="1" checked>南拳</label>
+      <label class="tick"><input type="checkbox" id="sc2" data-school="2" checked>北腿</label>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="group" role="group" aria-label="放招特效">
+      <span class="group-label">特效</span>
+      <label class="tick"><input type="checkbox" id="fxTilt" checked>俯瞰視角</label>
+      <label class="tick"><input type="checkbox" id="fxBrush" checked>水墨筆觸</label>
+      <label class="tick"><input type="checkbox" id="fxStrobe" checked>頻閃定格</label>
+      <label class="tick"><input type="checkbox" id="fxEclipse" checked>日蝕大招</label>
+      <label class="tick"><input type="checkbox" id="fxArc" checked>劍氣</label>
+      <label class="tick"><input type="checkbox" id="fxRing" checked>震波</label>
+      <label class="tick"><input type="checkbox" id="fxInk" checked>墨點</label>
+      <label class="tick"><input type="checkbox" id="fxSpark" checked>火花</label>
+      <label class="tick"><input type="checkbox" id="fxGhost" checked>招式殘影</label>
+      <label class="tick"><input type="checkbox" id="fxLeaf" checked>落葉</label>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="group" role="group" aria-label="畫面效果">
+      <span class="group-label">畫面</span>
+      <label class="tick"><input type="checkbox" id="fxCA" checked>色散</label>
+      <label class="tick"><input type="checkbox" id="fxTrail" checked>畫面殘影</label>
+      <label class="tick"><input type="checkbox" id="fxPunch" checked>鏡頭衝擊</label>
+      <label class="ctl">俯角<input id="tiltAngle" type="range" min="20" max="55" value="40"></label>
+      <label class="tick"><input type="checkbox" id="tiltSway" checked>俯角起伏</label>
+      <label class="ctl">遠近<input id="zoom" type="range" min="50" max="250" value="100"></label>
+      <label class="tick"><input type="checkbox" id="zoomAuto" checked>自動推近拉遠</label>
+      <label class="ctl">角色旋轉
+        <select id="duelSpin">
+          <option value="0">不轉</option>
+          <option value="0.05" selected>慢</option>
+          <option value="0.12">快</option>
+        </select>
+      </label>
+      <label class="ctl">場面旋轉
+        <select id="spin">
+          <option value="0">不轉</option>
+          <option value="0.07" selected>慢</option>
+          <option value="0.16">快</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="group" role="group" aria-label="全頻放招">
+      <span class="group-label">全頻</span>
+      <label class="tick"><input type="checkbox" id="fxFull" checked>切成純形狀</label>
+      <label class="ctl">觸發
+        <select id="fullTrig">
+          <option value="both" selected>大招和隨機都會</option>
+          <option value="random">純隨機，不看大招</option>
+          <option value="drop">只在大招</option>
+        </select>
+      </label>
+      <label class="ctl">大招機率
+        <select id="fullChance">
+          <option value="0.5">兩次一次</option>
+          <option value="0.75" selected>四次三次</option>
+          <option value="1">每次</option>
+        </select>
+      </label>
+      <label class="ctl">隨機頻率
+        <select id="fullEvery">
+          <option value="32">平均每 32 拍</option>
+          <option value="48" selected>平均每 48 拍</option>
+          <option value="96">平均每 96 拍</option>
+        </select>
+      </label>
+      <label class="ctl">長度
+        <select id="fullLen">
+          <option value="8" selected>8 拍</option>
+          <option value="16">16 拍</option>
+          <option value="32">32 拍</option>
+        </select>
+      </label>
+      <button id="fullBtn" type="button">立刻放一次</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <label class="ctl">換背景
+      <select id="cut">
+        <option value="0">不自動換</option>
+        <option value="8">每 8 拍</option>
+        <option value="16" selected>每 16 拍</option>
+        <option value="32">每 32 拍</option>
+      </select>
+    </label>
+    <label class="ctl">靈敏度<input id="sens" type="range" min="0" max="100" value="55"></label>
+    <label class="ctl">閃光強度<input id="flash" type="range" min="0" max="100" value="40"></label>
+    <label class="ctl"><input id="sections" type="checkbox" checked>段落偵測</label>
+    <label class="ctl"><input id="shake" type="checkbox" checked>震動</label>
+    <label class="ctl"><input id="soft" type="checkbox">柔和模式</label>
+  </div>
+  <p class="note">打勾的背景和派系才會出場，點背景名字可以馬上切過去。「俯角」拉大是更從上往下看，拉小才看得到地平線和遠山。<span id="liveNote">「跟著電腦聲音」請用電腦版 Chrome 或 Edge，在分享視窗打開分享音訊的開關。</span>「頻閃定格」會讓整個畫面瞬間反白，對閃光敏感請開柔和模式。「全頻」是人物消失，整個畫面換成頻閃形狀、光柱或燈條。快捷鍵：空白鍵播放、1 到 5 換背景、G 立刻全頻、F 全螢幕、H 隱藏面板。</p>
+</div>
+
+<div class="drop">放開就載入音檔</div>
+<div class="fatal" id="fatal">這個瀏覽器不支援 WebGL，畫面無法顯示。請改用 Chrome、Edge 或 Safari 的新版本。</div>
+
+<script id="frag" type="x-shader/x-fragment">
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 uRes;
+uniform float uTime, uKick, uLow, uMid, uBeat, uSeed, uPhase, uPunch, uEnergy, uBuild, uDrop, uEclipse;
+uniform float uInkAmt, uInkSeed, uGold, uGoldId, uFlash, uFull, uScan, uHigh, uStrobe;
+uniform vec3 uColA, uColB;
+uniform int uFullMode;
+uniform float uTilt, uPitch, uYaw, uFn;
+uniform vec3 uCam;
+uniform sampler2D uFg;
+uniform vec2 uShake;
+uniform vec3 uTop, uHor, uOrb, uInk;
+uniform int uScene;
+
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 4; i++) { s += a * noise(p); p = p * 2.03 + vec2(17.1, 9.2); a *= 0.5; }
+  return s;
+}
+
+/* the ground line of the silhouette layer sits at uv.y = -0.34 */
+vec3 skyGrad(vec2 uv) { return mix(uHor, uTop, pow(smoothstep(-0.34, 0.55, uv.y), 0.75)); }
+
+vec3 orb(vec3 col, vec2 uv, vec2 c, float r) {
+  float d = length(uv - c);
+  col += uOrb * exp(-max(d - r, 0.0) * 7.0) * (0.10 + 0.22 * uKick);
+  return mix(col, uOrb, smoothstep(r + 0.003, r - 0.003, d) * 0.96);
+}
+
+/* layered ridgelines fading into mist, far to near */
+vec3 ridges(vec3 col, vec2 uv, float layers) {
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i);
+    if (fi >= layers) break;
+    float n = fbm(vec2(uv.x * (1.1 + 0.55 * fi) + uSeed * (1.0 + fi) + uPhase * 0.008 * (1.0 + fi), fi * 3.7));
+    float r = 1.0 - abs(2.0 * n - 1.0);
+    float h = (0.04 - 0.095 * fi) + (0.30 - 0.04 * fi) * (r * 0.7 + n * 0.5 - 0.45);
+    float m = smoothstep(h + 0.002, h - 0.002, uv.y);
+    vec3 lc = mix(uHor, uInk, 0.22 + 0.20 * fi);
+    lc = mix(lc, uHor, smoothstep(h, h - 0.20, uv.y) * 0.60);
+    col = mix(col, lc, m);
+  }
+  return col;
+}
+
+vec3 sceneTemple(vec2 uv) {
+  vec3 col = skyGrad(uv);
+  col = orb(col, uv, vec2(0.0, 0.10), 0.20);
+  col = ridges(col, uv, 2.0);
+  return col;
+}
+vec3 sceneForest(vec2 uv) {
+  vec3 col = skyGrad(uv);
+  col = orb(col, uv, vec2(0.34, 0.20), 0.085);
+  col = ridges(col, uv, 4.0);
+  return col;
+}
+vec3 sceneShafts(vec2 uv) {
+  vec3 col = mix(uInk * 1.3, uTop * 0.9, smoothstep(-0.34, 0.50, uv.y));
+  col += uHor * 0.60 * exp(-length((uv - vec2(0.0, -0.18)) * vec2(0.9, 1.8)) * 2.1);
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    float x0 = (hash(vec2(fi, uSeed)) - 0.5) * 1.9;
+    float slant = 0.22 + 0.22 * hash(vec2(fi, 7.0));
+    float w = 0.035 + 0.035 * hash(vec2(fi, 2.0));
+    float m = smoothstep(w, 0.0, abs(uv.x - (x0 + slant * (0.5 - uv.y))));
+    float dust = 0.6 + 0.8 * fbm(vec2(uv.x * 4.0 - uTime * 0.03, uv.y * 3.0 + uTime * 0.02));
+    float lit = 0.40 + 1.2 * uKick * step(abs(mod(uBeat, 5.0) - fi), 0.5);
+    col += uOrb * m * dust * lit * 0.42;
+  }
+  return col;
+}
+/* rice paper with a pooled colour wash behind the duel, a gold brush slash on heavy hits, and stray ink spots */
+vec3 sceneInk(vec2 uv) {
+  vec3 col = mix(uHor, uTop, smoothstep(-0.5, 0.5, uv.y) * 0.6);
+  vec2 p = uv * 1.5 + uSeed;
+  float w = fbm(p + 1.6 * vec2(fbm(p * 0.8 + 3.1), fbm(p * 0.8 - 5.7)));
+  float reach = exp(-length((uv - vec2(0.0, 0.02)) * vec2(0.75, 1.25)) * 1.35);
+  float m = w * 0.75 + reach * 0.62 + 0.10 * uKick + 0.08 * uLow;
+  float m2 = fbm(p * 0.9 - 4.0) * 0.8 + reach * 0.5;
+  col = mix(col, mix(uOrb, uHor, 0.55), smoothstep(0.60, 0.75, m2) * 0.35);
+  float cloud = smoothstep(0.66, 0.80, m);
+  float rim = smoothstep(0.62, 0.70, m) * (1.0 - smoothstep(0.70, 0.86, m));
+  col = mix(col, uOrb * (0.72 + 0.28 * fbm(uv * 9.0 + uSeed)), cloud * 0.88);
+  col = mix(col, uOrb * 0.55, rim * 0.55);
+  if (uGold > 0.001) {
+    float ang = (hash(vec2(uGoldId, 4.2)) - 0.5) * 0.9 + 0.30 * sign(hash(vec2(uGoldId, 1.0)) - 0.5);
+    vec2 dir = vec2(cos(ang), sin(ang));
+    float along = dot(uv, dir), across = dot(uv - vec2(0.0, 0.03), vec2(-dir.y, dir.x));
+    float width = 0.055 * (1.0 - 0.5 * smoothstep(0.2, 0.9, abs(along)));
+    float band = smoothstep(width, width * 0.55, abs(across));
+    band *= smoothstep(0.25, 0.60, noise(vec2(along * 3.0 + uGoldId, across * 160.0)) + 0.25 * (1.0 - abs(across) / width));
+    vec3 gold = mix(vec3(0.72, 0.52, 0.16), vec3(1.0, 0.86, 0.45), noise(vec2(along * 40.0, across * 300.0)));
+    col = mix(col, gold, band * min(1.0, uGold * 1.6));
+  }
+  vec2 g = uv * 16.0 + uSeed, id = floor(g), fr = fract(g) - 0.5;
+  float hs = hash(id);
+  float rad = 0.03 + 0.11 * step(0.90, hs) * hash(id + 7.7);
+  float spot = smoothstep(rad, rad - 0.02, length(fr - (vec2(hash(id + 1.3), hash(id + 2.9)) - 0.5) * 0.6));
+  col = mix(col, uInk, spot * step(0.80, hs) * 0.85);
+  return col;
+}
+
+/* monochrome ink landscape: grey washes of far peaks sinking into mist on white paper */
+vec3 sceneMono(vec2 uv) {
+  vec3 paper = vec3(0.93, 0.925, 0.91);
+  vec3 col = paper;
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i);
+    float n = fbm(vec2(uv.x * (0.7 + 0.45 * fi) + uSeed * (1.0 + fi) + uPhase * 0.004 * (1.0 + fi), fi * 4.1));
+    float r = 1.0 - abs(2.0 * n - 1.0);
+    float h = 0.17 - 0.095 * fi + (0.36 - 0.055 * fi) * (r * 0.78 + n * 0.42 - 0.44);
+    float m = smoothstep(h + 0.004, h - 0.004, uv.y);
+    float tone = mix(0.88, 0.50, fi / 3.0) * (0.92 + 0.16 * fbm(uv * 6.0 + fi * 9.0));
+    vec3 lc = mix(vec3(tone * 0.98, tone, tone * 1.01), paper, smoothstep(h, h - 0.19, uv.y) * 0.93);
+    col = mix(col, lc, m * 0.88);
+  }
+  return col;
+}
+
+/* ---------- full-frame shapes for the moments when the fighters leave the stage ---------- */
+float starsF(vec2 uv) { vec2 g = floor(uv * 110.0); float h = hash(g + 3.1); return step(0.992, h) * (0.3 + 1.6 * uHigh); }
+float triSdf(vec2 p, float r) {
+  const float k = 1.7320508;
+  p.x = abs(p.x) - r; p.y = p.y + r / k;
+  if (p.x + k * p.y > 0.0) p = vec2(p.x - k * p.y, -k * p.x - p.y) / 2.0;
+  p.x -= clamp(p.x, -2.0 * r, 0.0);
+  return -length(p) * sign(p.y);
+}
+vec3 fullStrobe(vec2 uv) {
+  float b = floor(uBeat);
+  float pat = floor(hash(vec2(b, uSeed)) * 8.0);
+  float m;
+  if (pat < 1.0) m = step(abs(uv.y), 0.05 + 0.28 * uKick);
+  else if (pat < 2.0) m = step(abs(length(uv) - 0.50 + 0.22 * uKick), 0.015 + 0.06 * uKick);
+  else if (pat < 3.0) m = step(0.5, fract(uv.x * 5.0 + b * 0.5)) * step(abs(uv.y), 0.55);
+  else if (pat < 4.0) m = step(abs(uv.x), 0.04 + 0.30 * uKick);
+  else if (pat < 5.0) m = step(abs(triSdf(uv + vec2(0.0, 0.06), 0.34 + 0.08 * uKick)), 0.012 + 0.05 * uKick);
+  else if (pat < 6.0) m = step(min(abs(uv.x - uv.y), abs(uv.x + uv.y)), 0.02 + 0.10 * uKick);
+  else if (pat < 7.0) m = step(0.5, fract(max(abs(uv.x), abs(uv.y)) * 6.0 - uKick * 1.2));
+  else m = step(0.5, fract((uv.x + uv.y) * 4.0 + b * 0.5));
+  return vec3(m * pow(uKick, 0.6) * 2.2) + vec3(uStrobe * 3.0);
+}
+vec3 fullBeams(vec2 uv) {
+  vec3 col = vec3(0.0);
+  float hz = -0.12;
+  if (uv.y < hz) {
+    float z = 0.35 / (hz - uv.y);
+    vec2 f = abs(fract(vec2(uv.x * z * 1.5, z * 1.5 + uPhase * 1.4)) - 0.5);
+    float line = smoothstep(0.035 + 0.012 * z, 0.0, min(f.x, f.y));
+    float fade = exp(-z * 0.20);
+    col += uColA * line * fade * (0.22 + 1.3 * uKick);
+    col += uColB * line * exp(-pow(z * 0.35 - uScan * 3.2, 2.0) * 3.0) * (1.0 - 0.6 * min(uScan, 1.0)) * fade * 1.6;
+  } else {
+    for (int i = 0; i < 7; i++) {
+      float fi = float(i);
+      float x = (hash(vec2(fi, uSeed)) - 0.5) * 2.8;
+      float on = step(abs(mod(uBeat, 7.0) - fi), 0.5);
+      float w = 0.004 + 0.012 * on * uKick;
+      float bm = w / (abs(uv.x - x) + w);
+      col += mix(uColB, uColA, hash(vec2(fi, 3.0))) * bm * bm * (0.10 + 1.7 * on * uKick) * smoothstep(hz, hz + 0.06, uv.y);
+    }
+    col += vec3(starsF(uv)) * 0.5;
+  }
+  return col + uColA * exp(-abs(uv.y - hz) * 42.0) * (0.25 + 1.1 * uKick);
+}
+vec3 fullLasers(vec2 uv) {
+  vec3 col = vec3(0.0);
+  for (int e = 0; e < 2; e++) {
+    float fe = float(e);
+    vec2 d = uv - vec2(mix(-0.78, 0.78, fe), 0.60);
+    float r = length(d) + 1e-4, a = atan(d.x, -d.y);
+    float spread = 0.10 + 0.20 * uKick + 0.10 * uLow;
+    float sweep = sin(uPhase * 0.7 + fe * 3.1416 + uSeed) * 0.35 + mix(0.55, -0.55, fe);
+    vec3 tint = mix(uColA, uColB, fe);
+    for (int i = 0; i < 6; i++) {
+      float ba = sweep + (float(i) - 2.5) * spread;
+      float w = 0.0045 + 0.006 * uKick;
+      float bm = w / (abs(sin(a - ba)) * r + w);
+      col += tint * bm * bm * step(0.0, cos(a - ba)) * (0.55 + 1.6 * uKick) * exp(-r * 0.35);
+    }
+    col += tint * 0.004 / (r * r + 0.004) * (0.4 + uKick);
+  }
+  return col;
+}
+vec3 fullBars(vec2 uv) {
+  float x = uv.x * 7.0, id = floor(x), fx = fract(x) - 0.5;
+  float bar = smoothstep(0.34, 0.28, abs(fx)), vert = smoothstep(0.72, 0.70, abs(uv.y));
+  float bt = floor(uBeat), pat = floor(hash(vec2(uSeed, 1.0)) * 3.0), lit;
+  if (pat < 1.0) lit = step(abs(mod(id + 16.0, 8.0) - mod(bt, 8.0)), 0.5);
+  else if (pat < 2.0) lit = step(0.55, hash(vec2(id, bt)));
+  else lit = step(mod(id + 16.0 + bt, 2.0), 0.5);
+  float seg = 0.55 + 0.45 * smoothstep(0.06, 0.12, abs(fract(uv.y * 9.0) - 0.5));
+  vec3 tint = mix(uColA, uColB, step(0.75, hash(vec2(id, uSeed))));
+  return tint * bar * vert * (0.035 + lit * (0.20 + 1.9 * uKick)) * seg + tint * lit * uKick * 0.07 * vert * (1.0 - bar);
+}
+
+vec3 sceneEclipse(vec2 uv) {
+  vec2 c = uv - vec2(0.0, 0.08);
+  float r = length(c), a = atan(c.y, c.x), R = 0.24 + 0.012 * uKick;
+  float s1 = fbm(vec2(a * 2.5 + uSeed, r * 2.0 - uPhase * 0.25)) + fbm(vec2(-a * 2.5 + uSeed + 7.0, r * 2.0 - uPhase * 0.25));
+  float s2 = fbm(vec2(a * 8.0 - uSeed, r * 5.0 - uPhase * 0.45));
+  float fall = exp(-max(r - R, 0.0) * (5.5 - 2.5 * uKick - 1.5 * uDrop));
+  vec3 col = uOrb * fall * (0.25 + 0.55 * s1 + 0.40 * s2) * (0.55 + 1.0 * uKick);
+  col += mix(uOrb, vec3(1.0), 0.6) * exp(-abs(r - R) * 85.0) * (0.9 + 2.0 * uKick);
+  col += uOrb * 0.10 * exp(-abs(uv.y + 0.34) * 5.0);
+  return mix(col, vec3(0.006, 0.005, 0.008), smoothstep(R + 0.003, R - 0.003, r));
+}
+
+/* the ground of each scene as seen from above; gp is a point on the ground in fighter-heights */
+vec3 tiltGround(vec2 gp) {
+  float r = length(gp);
+  vec3 col;
+  if (uScene == 0) {                                    // temple courtyard: stone slabs
+    vec3 base = mix(uHor, uInk, 0.18) * (0.90 + 0.14 * fbm(gp * 3.0 + uSeed));
+    vec2 g = abs(fract(gp * 0.9) - 0.5);
+    col = mix(base, uInk, smoothstep(0.465, 0.50, max(g.x, g.y)) * 0.45);
+    col += uOrb * 0.22 * exp(-r * 0.5);
+  } else if (uScene == 1) {                             // forest floor: mossy patches
+    float n = fbm(gp * 1.3 + uSeed);
+    col = mix(mix(uHor, uInk, 0.22), mix(uHor, uTop, 0.6), smoothstep(0.45, 0.70, n));
+    col += uOrb * 0.18 * exp(-r * 0.45);
+  } else if (uScene == 2) {                             // hall floor: pools of light, one always under the duel
+    col = mix(uInk * 1.6, uTop, 0.5);
+    for (int i = 0; i < 5; i++) {
+      float fi = float(i);
+      vec2 c = (vec2(hash(vec2(fi, uSeed)), hash(vec2(fi, uSeed + 4.0))) - 0.5) * vec2(7.0, 6.0) + vec2(0.0, 2.0);
+      if (i == 0) c = vec2(0.0);
+      float lit = (i == 0) ? 0.9 + 0.5 * uKick : 0.35 + 1.2 * uKick * step(abs(mod(uBeat, 4.0) - fi + 1.0), 0.5);
+      col += uOrb * smoothstep(1.6, 0.2, length((gp - c) * vec2(1.0, 0.8))) * lit * 0.55;
+    }
+    col += uHor * 0.30 * exp(-r * 0.4);
+  } else if (uScene == 3) {                             // paper with a colour wash pooled under the duel
+    col = sceneInk(gp * 0.20);
+  } else {                                              // paper with grey washes
+    vec3 paper = vec3(0.93, 0.925, 0.91);
+    col = mix(paper, vec3(0.72, 0.73, 0.74), smoothstep(0.50, 0.78, fbm(gp * 0.55 + uSeed)) * 0.70);
+    col = mix(col, vec3(0.55, 0.56, 0.57), smoothstep(0.60, 0.80, fbm(gp * 1.7 - uSeed)) * smoothstep(2.2, 3.8, r) * 0.55);
+  }
+  float rip = exp(-pow((r - uScan * 4.5) * 2.2, 2.0)) * (1.0 - min(uScan, 1.0));
+  return mix(col, uOrb, rip * 0.30);
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  uv += uShake;
+  uv *= 1.0 - 0.03 * uPunch - 0.03 * uBuild;
+  vec3 col;
+  if (uScene == 0) col = sceneTemple(uv);
+  else if (uScene == 1) col = sceneForest(uv);
+  else if (uScene == 2) col = sceneShafts(uv);
+  else if (uScene == 3) col = sceneInk(uv);
+  else col = sceneMono(uv);
+  float mist = fbm(vec2(uv.x * 1.5 + uPhase * 0.03, uv.y * 5.0 + uSeed)) * smoothstep(0.15, -0.34, uv.y);
+  col = mix(col, uHor, 0.35 * mist);
+  col += uOrb * exp(-max(uv.y + 0.34, 0.0) * 6.0) * 0.10 * uKick;
+  col *= 0.62 + 0.38 * uEnergy;
+  if (uEclipse > 0.001) col = mix(col, sceneEclipse(uv), uEclipse);
+  col *= 1.0 + 0.10 * uKick + 0.35 * uDrop;
+
+  if (uTilt > 0.5) {
+    vec2 uvt = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y + uShake;
+    float sp = sin(uPitch), cp = cos(uPitch);
+    vec3 rd = normalize(vec3(uvt.x, uvt.y * cp - uFn * sp, uvt.y * sp + uFn * cp));
+    vec3 fogc = (uScene == 4) ? vec3(0.93, 0.925, 0.91) : ((uScene == 3) ? uHor : mix(uTop, uHor, 0.55));
+    if (rd.y < -0.004) {
+      float tg = -uCam.y / rd.y;
+      vec3 g3 = uCam + rd * tg;
+      float cy = cos(uYaw), sy = sin(uYaw);
+      vec2 gp = vec2(g3.x * cy + g3.z * sy, -g3.x * sy + g3.z * cy);
+      col = mix(tiltGround(gp), fogc, 1.0 - exp(-tg * 0.030));
+      if (uEclipse > 0.001) col = mix(col, sceneEclipse(gp * 0.11 + vec2(0.0, 0.08)), uEclipse);
+    } else {
+      col = mix(fogc, uTop, smoothstep(0.0, 0.25, rd.y) * 0.6);
+      if (uEclipse > 0.001) col = mix(col, vec3(0.006, 0.005, 0.008), uEclipse);
+    }
+    col *= 0.62 + 0.38 * uEnergy;
+    col *= 1.0 + 0.10 * uKick + 0.35 * uDrop;
+  }
+
+  /* the silhouette layer, laid on like ink: wobbling outline, dry-brush gaps, a wet bleed around each stroke */
+  vec2 st = gl_FragCoord.xy / uRes;
+  vec2 asp = vec2(uRes.y / uRes.x, 1.0);
+  vec2 q = st / asp;
+  float s = uInkSeed;
+  vec2 d = (vec2(noise(q * 13.0 + s), noise(q * 13.0 + s + 31.7)) - 0.5) * 0.012
+         + (vec2(noise(q * 85.0 + s), noise(q * 85.0 - s + 11.3)) - 0.5) * 0.006;
+  vec2 sd = st + d * asp * uInkAmt;
+  vec4 f = texture2D(uFg, sd);
+  if (uInkAmt > 0.0) {
+    float r1 = 0.006, r2 = 0.020;
+    float core = (f.a + texture2D(uFg, sd + vec2(r1, 0.0) * asp).a + texture2D(uFg, sd - vec2(r1, 0.0) * asp).a
+                + texture2D(uFg, sd + vec2(0.0, r1)).a + texture2D(uFg, sd - vec2(0.0, r1)).a) / 5.0;
+    vec4 h = (texture2D(uFg, sd + vec2(r2, 0.0) * asp) + texture2D(uFg, sd - vec2(r2, 0.0) * asp)
+            + texture2D(uFg, sd + vec2(0.0, r2)) + texture2D(uFg, sd - vec2(0.0, r2))) * 0.25;
+    float streak = noise(vec2(q.x * 5.0 + s, q.y * 240.0)) * 0.65 + noise(vec2(q.x * 18.0 - s, q.y * 90.0)) * 0.35;
+    float dry = smoothstep(0.60, 0.78, streak + (1.0 - core) * 0.30);
+    f *= 1.0 - uInkAmt * dry * (0.14 + 0.70 * (1.0 - core)) * smoothstep(0.35, 0.85, f.a);
+    float wash = h.a * (1.0 - f.a) * (0.35 + 0.9 * noise(q * 22.0 + s)) * 0.42 * uInkAmt;
+    col = mix(col, h.rgb / max(h.a, 0.001), clamp(wash, 0.0, 1.0));
+  }
+  col = col * (1.0 - f.a) + f.rgb;
+  if (uFull > 0.5) {
+    vec3 a;
+    if (uFullMode == 0) a = fullStrobe(uv);
+    else if (uFullMode == 1) a = fullBeams(uv);
+    else if (uFullMode == 2) a = fullLasers(uv);
+    else a = fullBars(uv);
+    col = 1.0 - exp(-a * 1.6);
+  }
+  col += vec3(1.0, 0.96, 0.90) * uFlash;
+  col *= 0.97 + 0.05 * noise(q * 260.0);
+  col *= 1.0 - 0.28 * dot(uv, uv);
+  col += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) * 0.02;
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+</script>
+
+<script id="fragFx" type="x-shader/x-fragment">
+precision mediump float;
+uniform sampler2D uSrc, uPrev;
+uniform vec2 uRes;
+uniform float uCA, uTrail, uZoom;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec2 d = (uv - 0.5) * (1.0 - uZoom);                 // camera punch: the whole picture pushes in on the kick
+  vec2 off = d * uCA;                                   // colour fringing grows toward the edges
+  vec3 c = vec3(texture2D(uSrc, 0.5 + d + off).r, texture2D(uSrc, 0.5 + d).g, texture2D(uSrc, 0.5 + d - off).b);
+  vec3 p = texture2D(uPrev, 0.5 + (uv - 0.5) * 0.994).rgb;
+  gl_FragColor = vec4(mix(c, p, uTrail), 1.0);          // trails: part of the last frame lingers
+}
+</script>
+
+<script id="fragOut" type="x-shader/x-fragment">
+precision mediump float;
+uniform sampler2D uSrc;
+uniform vec2 uRes;
+uniform float uFlash;
+void main() {
+  vec3 c = texture2D(uSrc, gl_FragCoord.xy / uRes).rgb;
+  gl_FragColor = vec4(c + vec3(1.0, 0.96, 0.90) * uFlash, 1.0);
+}
+</script>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* live capture only works when this file runs on the viewer's own machine, not inside a hosted frame */
+  var LIVE_OK = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  try { if (location.protocol === 'https:' && window.top === window.self) LIVE_OK = true; } catch (e) { /* framed by another site: stay off */ }
+  if (!LIVE_OK) {
+    $('sysBtn').hidden = true; $('micBtn').hidden = true; $('liveNote').hidden = true;
+    $('sysBtn').classList.remove('primary'); $('demoBtn').classList.add('primary');
+    $('status').textContent = '尚未播放，現在是預覽畫面。按「播放示範節拍」或把音檔拖進來。';
+  } else {
+    $('status').textContent = '尚未播放，現在是預覽畫面。按「跟著電腦聲音」開始。';
+  }
+
+  /* ---------- stage: a WebGL sky behind a 2D silhouette layer ---------- */
+  var stage = $('stage'), canvas = $('gl'), fg = $('fg'), c2 = fg.getContext('2d');
+  var gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) { $('fatal').style.display = 'flex'; $('deck').style.display = 'none'; return; }
+  function compile(type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  var prog = gl.createProgram(), U = {};
+  try {
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, $('frag').textContent));
+    gl.bindAttribLocation(prog, 0, 'p');
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  } catch (err) {
+    $('fatal').textContent = '畫面著色器在這台裝置上編譯失敗：' + err.message;
+    $('fatal').style.display = 'flex';
+    return;
+  }
+  gl.useProgram(prog);
+  ['uRes', 'uTime', 'uKick', 'uLow', 'uMid', 'uBeat', 'uSeed', 'uPhase', 'uPunch', 'uEnergy', 'uBuild', 'uDrop', 'uEclipse', 'uShake', 'uTop', 'uHor', 'uOrb', 'uInk', 'uScene', 'uInkAmt', 'uInkSeed', 'uGold', 'uGoldId', 'uFlash', 'uFg', 'uFull', 'uScan', 'uHigh', 'uStrobe', 'uColA', 'uColB', 'uFullMode', 'uTilt', 'uPitch', 'uYaw', 'uFn', 'uCam']
+    .forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
+  function makeProg(fragId, names) {
+    var p = gl.createProgram(), u = {};
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, $(fragId).textContent));
+    gl.bindAttribLocation(p, 0, 'p');
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    names.forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
+    return { p: p, u: u };
+  }
+  var FX, OUT;
+  try {
+    FX = makeProg('fragFx', ['uSrc', 'uPrev', 'uRes', 'uCA', 'uTrail', 'uZoom']);
+    OUT = makeProg('fragOut', ['uSrc', 'uRes', 'uFlash']);
+  } catch (err2) {
+    $('fatal').textContent = '畫面著色器在這台裝置上編譯失敗：' + err2.message;
+    $('fatal').style.display = 'flex';
+    return;
+  }
+  function makeTarget(w, h) {
+    var tx = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    var fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tx, 0);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { t: tx, f: fb };
+  }
+  var T = null;
+  var quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  var fgTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, fgTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+
+  var W = 2, H = 2;
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    var w = Math.max(2, Math.floor(stage.clientWidth * dpr)), h = Math.max(2, Math.floor(stage.clientHeight * dpr));
+    if (!T || canvas.width !== w || canvas.height !== h) {
+      canvas.width = fg.width = w; canvas.height = fg.height = h;
+      W = w; H = h;
+      if (T) { [T.s, T.a, T.b].forEach(function (x) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); }); }
+      T = { s: makeTarget(w, h), a: makeTarget(w, h), b: makeTarget(w, h) };
+      gl.viewport(0, 0, w, h);
+    }
+  }
+  window.addEventListener('resize', resize);
+
+  /* ---------- palettes: sky top, horizon mist, sun or moon, ink ---------- */
+  var PALS = [
+    { top: [0.78, 0.74, 0.66], hor: [0.95, 0.92, 0.85], orb: [0.80, 0.14, 0.10], ink: [0.17, 0.16, 0.17], acc: [0.78, 0.12, 0.10] },   // rice paper, red sun
+    { top: [0.13, 0.08, 0.14], hor: [0.93, 0.60, 0.35], orb: [1.00, 0.88, 0.66], ink: [0.10, 0.06, 0.09], acc: [0.85, 0.42, 0.12] },   // dusk
+    { top: [0.03, 0.06, 0.13], hor: [0.42, 0.56, 0.74], orb: [0.92, 0.95, 1.00], ink: [0.03, 0.05, 0.09], acc: [0.16, 0.24, 0.50] },   // moonlit
+    { top: [0.10, 0.02, 0.03], hor: [0.80, 0.22, 0.16], orb: [1.00, 0.72, 0.55], ink: [0.08, 0.02, 0.03], acc: [0.62, 0.05, 0.08] },   // blood sky
+    { top: [0.04, 0.11, 0.10], hor: [0.55, 0.80, 0.70], orb: [0.93, 1.00, 0.92], ink: [0.03, 0.08, 0.07], acc: [0.12, 0.42, 0.34] }    // jade mist
+  ];
+  function css(c, a) { return 'rgba(' + Math.round(c[0] * 255) + ',' + Math.round(c[1] * 255) + ',' + Math.round(c[2] * 255) + ',' + (a === undefined ? 1 : a) + ')'; }
+  function mix3(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+
+  var V = {
+    scene: 4, seed: 3.7, pal: 0, gold: 0, goldId: 0, fullLeft: 0, fullMode: 3, fullIdx: 2, sinceFull: 0, followAt: 0, followWho: null, yaw: 0, swayT: 0, zoomT: 0, duel: 0,
+    kick: 0, phase: 0, beat: 0, fullBeats: 0, cuts: 0,
+    lastBeatPerf: -10, period: 60 / 128,
+    low: 0, mid: 0, high: 0, shakeX: 0, shakeY: 0,
+    eclipse: 0, eclipseBeats: 0, sep: 0.8, invertUntil: 0
+  };
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) $('soft').checked = true;
+
+  /* ---------- fighters: a 2D skeleton posed by angles ----------
+     angles in degrees: 0 = limb hangs straight down, 90 = points at the opponent, 180 = straight up
+     pose = [torso lean, head tilt, front arm upper, lower, back arm upper, lower,
+             front leg thigh, shin, back leg thigh, shin, weapon angle, lunge, jump] */
+  var POSE = {
+    guard:    [  8,  0,   70, 115,   35, 105,   25,   2,  -22, -36,  125, 0.00, 0.00],
+    punch:    [ 22,  4,   88,  90,  -35,  55,   46,  -2,  -42, -50,   95, 0.10, 0.00],
+    palm:     [ 14,  0,   82,  96,   70,  88,   36,  -2,  -30, -40,  110, 0.07, 0.00],
+    highkick: [-16, -4,   45, 125,  -55,  15,  102,  96,   -4,  -8,  150, 0.05, 0.00],
+    flykick:  [ 10,  0,   60, 120,  -75, -25,   86,  86,   35, -80,  140, 0.16, 0.20],
+    sweep:    [ 36,  6,   25,  65,  -60, -20,   76,  72,   22, -72,   70, 0.06, 0.00],
+    horse:    [  0,  0,   62, 150,   50, 132,   42,  -6,  -42,   6,  105, 0.00, 0.00],
+    overhead: [ 10,  0,  150, 172,  140, 160,   36,  -2,  -34, -44,  178, 0.02, 0.00],
+    thrust:   [ 28,  4,   90,  90,  -42,  28,   50,  -2,  -46, -52,   90, 0.14, 0.00],
+    downcut:  [ 30,  8,   62,  56,   40,  50,   44,  -2,  -40, -48,   48, 0.10, 0.00],
+    upslash:  [ -6, -4,  132, 142,  -42, -12,   20,   0,  -20, -30,  152, 0.03, 0.05],
+    crane:    [  0,  0,  112, 158, -100,-122,   72, -20,    0,   0,  160, 0.00, 0.00],
+    charge:   [  4,  6,  -15,  80,  -25,  70,   36,  -6,  -36,   6,  178, 0.00, 0.00],
+    // fists
+    uppercut: [ -4, -6,   60, 150,  -20,  80,   30,   0,  -28, -40,  120, 0.06, 0.00],
+    hook:     [ 18,  2,   95,  60,  -30,  70,   40,  -2,  -36, -46,  100, 0.08, 0.00],
+    elbow:    [ 24,  4,  100, 215,   40, 100,   48,  -2,  -44, -50,  100, 0.12, 0.00],
+    dpunch:   [ 20,  2,   92,  92,   84,  86,   48,  -2,  -44, -52,   95, 0.11, 0.00],
+    claw:     [ 40,  8,   70,  80,   50, 110,   60, -10,  -50, -30,   80, 0.05, 0.00],
+    knee:     [ -8, -2,   70, 130,   60, 120,   80, -10,   -6, -10,  130, 0.08, 0.02],
+    // kicks
+    frontkick:[-10, -2,   50, 120,  -40,  40,   85,  80,   -4,  -8,  140, 0.06, 0.00],
+    sidekick: [-35, -8,   40, 100,  -70, -30,   95,  92,    5,  -5,  150, 0.09, 0.00],
+    roundhouse:[-24,-6,   20,  90,  -80, -40,  112, 108,    0,  -6,  150, 0.07, 0.00],
+    axekick:  [-12, -4,   50, 110,  -50,  10,  150, 150,    0,  -4,  150, 0.03, 0.00],
+    tornado:  [ 15,  0,  100, 160, -100,-140,  100,  96,  -40,-110,  150, 0.14, 0.26],
+    lowkick:  [ 10,  2,   60, 120,   30, 100,   62,  58,    0,  -8,  120, 0.05, 0.00],
+    // dodges and blocks
+    duck:     [ 30,  8,   70, 130,   60, 125,   55, -25,  -30, -80,  110, -0.02, 0.00],
+    lean:     [-30, -6,   20,  80,  -40,  20,   15,   0,  -30, -20,  140, -0.06, 0.00],
+    highblock:[  4,  0,  120, 205,   30, 100,   35,  -4,  -35,   4,  120, 0.00, 0.00],
+    // staff
+    lowsweep: [ 38,  8,   55,  50,   30,  40,   58, -12,  -52, -30,   62, 0.08, 0.00],
+    uplift:   [ -2, -4,  110, 125,   20,  70,   30,   0,  -28, -38,  128, 0.05, 0.00],
+    jumpsmash:[ 24,  6,   70,  62,   50,  55,   60, -60,  -20,-100,   52, 0.14, 0.24],
+    butt:     [ 20,  2,   60, 100,   80,  90,   44,  -2,  -40, -48,  215, 0.10, 0.00],
+    spin:     [  0,  0,  150, 200,  150, 160,   38,  -4,  -38,   4,  265, 0.00, 0.00]
+  };
+  var SCHOOLS = [
+    { name: '少林棍', head: 'bald', weapon: 'staff', robe: 0,
+      atk: ['thrust', 'downcut', 'sweep', 'flykick', 'lowsweep', 'uplift', 'jumpsmash', 'butt', 'frontkick', 'sidekick'],
+      def: ['horse', 'guard', 'overhead', 'spin', 'lean'] },
+    { name: '南拳', head: 'band', weapon: 'none', robe: 0,
+      atk: ['punch', 'palm', 'sweep', 'uppercut', 'hook', 'elbow', 'dpunch', 'claw', 'knee', 'lowkick'],
+      def: ['horse', 'guard', 'duck', 'lean', 'highblock'] },
+    { name: '北腿', head: 'hat', weapon: 'none', robe: 0,
+      atk: ['highkick', 'flykick', 'sweep', 'palm', 'frontkick', 'sidekick', 'roundhouse', 'axekick', 'tornado', 'lowkick', 'knee'],
+      def: ['crane', 'guard', 'duck', 'lean', 'highblock'] }
+  ];
+  var KICKS = ['highkick', 'flykick', 'sweep', 'frontkick', 'sidekick', 'roundhouse', 'axekick', 'tornado', 'lowkick', 'knee'];
+  var WEAPON = { none: { fwd: 0, back: 0, reach: 0.42 }, sword: { fwd: 0.44, back: 0, reach: 0.74 }, staff: { fwd: 0.62, back: 0.32, reach: 0.86 }, spear: { fwd: 0.80, back: 0.36, reach: 1.02 } };
+  var LEN = { torso: 0.30, neck: 0.115, ua: 0.165, fa: 0.16, th: 0.245, sh: 0.25 };
+
+  function Fighter(dir, school) {
+    this.dir = dir; this.school = school; this.move = 'guard';
+    this.cur = POSE.guard.concat([0]); this.tgt = POSE.guard.concat([0]);
+    this.vel = this.cur.map(function () { return 0; });
+    this.twSign = dir; this.yaw = 0; this.yawT = 0; this.flip = dir;
+    this.x = 0; this.j = null; this.ghost = null; this.ghostLife = 0;
+  }
+  function dirv(a) { a *= Math.PI / 180; return [Math.sin(a), Math.cos(a)]; }
+  function seg(o, a, l) { var d = dirv(a); return [o[0] + d[0] * l, o[1] + d[1] * l]; }
+  function joints(p, k, breathe) {
+    var t = (p[0] + breathe) * Math.PI / 180, hh = (p[0] + p[1] + breathe) * Math.PI / 180;
+    var j = {};
+    j.pel = [0, 0];
+    j.chest = [Math.sin(t) * LEN.torso, -Math.cos(t) * LEN.torso];
+    j.head = [j.chest[0] + Math.sin(hh) * LEN.neck, j.chest[1] - Math.cos(hh) * LEN.neck];
+    j.sh = [j.chest[0] - Math.sin(t) * 0.03, j.chest[1] + Math.cos(t) * 0.03];
+    // torso twist: one shoulder swings forward and the other back, the hips counter-turn
+    var tw = p[13] || 0;
+    j.shF = [j.sh[0] + 0.085 * tw, j.sh[1]]; j.shB = [j.sh[0] - 0.075 * tw, j.sh[1]];
+    j.hipF = [-0.045 * tw, 0]; j.hipB = [0.045 * tw, 0];
+    j.eF = seg(j.shF, p[2], LEN.ua); j.hF = seg(j.eF, p[3], LEN.fa);
+    j.eB = seg(j.shB, p[4], LEN.ua); j.hB = seg(j.eB, p[5], LEN.fa);
+    j.kF = seg(j.hipF, p[6], LEN.th); j.fF = seg(j.kF, p[7], LEN.sh);
+    j.kB = seg(j.hipB, p[8], LEN.th); j.fB = seg(j.kB, p[9], LEN.sh);
+    var ox = p[11] * (0.35 + 0.65 * k), oy = -Math.max(j.fF[1], j.fB[1]) - p[12] * (0.3 + 0.7 * k);
+    for (var n in j) { j[n] = [j[n][0] + ox, j[n][1] + oy]; }
+    j.w = p[10];
+    return j;
+  }
+  function setMove(f, name) {
+    f.ghost = f.cur.slice(); f.ghostLife = 1; f.ghostX = f.x;
+    f.prevW = f.cur[10];
+    f.move = name;
+    // exaggerate: deeper lean, longer lunge, higher jump, and a twist that swaps side on every move
+    var p = POSE[name].slice(), attack = f.school.atk.indexOf(name) >= 0;
+    p[0] = Math.max(-58, Math.min(62, p[0] * 1.55));
+    p[11] *= 1.6; p[12] *= 1.35;
+    f.twSign = -f.twSign;
+    p[13] = name === 'charge' || name === 'guard' ? 0.25 * f.twSign : f.twSign * (attack ? 0.75 + 0.25 * Math.random() : 0.45);
+    f.yawT = p[13] * 0.55;
+    f.tgt = p;
+  }
+
+  var L = new Fighter(1, SCHOOLS[0]), R = new Fighter(-1, SCHOOLS[1]);
+  var schoolBoxes = Array.prototype.slice.call(document.querySelectorAll('input[data-school]'));
+  function schoolPool() {
+    var list = schoolBoxes.filter(function (b) { return b.checked; }).map(function (b) { return SCHOOLS[Number(b.dataset.school)]; });
+    return list.length ? list : SCHOOLS;
+  }
+  function pickOne(list, avoid) {
+    var c = list.filter(function (x) { return avoid.indexOf(x) < 0; });
+    if (!c.length) c = list;
+    return c[Math.floor(Math.random() * c.length)];
+  }
+  function newSchool(f, other) {
+    f.school = pickOne(schoolPool(), [f.school, other.school]);
+    $('matchChip').textContent = L.school.name + ' 對 ' + R.school.name;
+  }
+
+  /* ---------- effect pools ---------- */
+  var rings = [], arcs = [], splats = [], sparks = [], leaves = [];
+  for (var li = 0; li < 28; li++) leaves.push({ x: Math.random(), y: Math.random(), vx: -(0.03 + Math.random() * 0.05), vy: 0.03 + Math.random() * 0.04, r: Math.random() * 6.28, vr: (Math.random() - 0.5) * 4, s: 0.006 + Math.random() * 0.006, px: 0, py: 0 });
+
+  var UNIT = 100;                                   // pixels per fighter-height where the duel happens
+  function clashPoint() {
+    if ($('fxTilt').checked) { var q = proj(0, 0.55, 0); return [q[0], q[1]]; }
+    return [W / 2, 0.84 * H - 0.60 * 0.30 * H];
+  }
+  function impact(strength, big) {
+    var cp = clashPoint(), S = UNIT, i;
+    if ($('fxRing').checked) rings.push({ x: cp[0], y: cp[1], r: S * 0.05, vr: S * (big ? 3.4 : 1.6) * (0.6 + 0.4 * strength), life: 1, w: S * (big ? 0.05 : 0.022) });
+    if ($('fxInk').checked) {
+      var blobs = [];
+      for (i = 0; i < (big ? 16 : 7); i++) {
+        var a = Math.random() * 6.28, d = S * (0.03 + Math.random() * (big ? 0.42 : 0.2));
+        blobs.push({ a: a, d: d, r: S * (0.008 + Math.random() * 0.03), len: S * Math.random() * 0.10 });
+      }
+      splats.push({ x: cp[0], y: cp[1], blobs: blobs, life: 1 });
+    }
+    if ($('fxSpark').checked && (big || (L.school.weapon !== 'none' && R.school.weapon !== 'none'))) {
+      for (i = 0; i < (big ? 26 : 10); i++) {
+        var sa = Math.random() * 6.28, sv = S * (1.2 + Math.random() * 2.6);
+        sparks.push({ x: cp[0], y: cp[1], vx: Math.cos(sa) * sv, vy: Math.sin(sa) * sv - S * 0.8, life: 0.25 + Math.random() * 0.3 });
+      }
+    }
+    for (i = 0; i < leaves.length; i++) {
+      var lf = leaves[i], dx = lf.x * W - cp[0], dy = lf.y * H - cp[1], dd = Math.sqrt(dx * dx + dy * dy) + 40;
+      var push = (big ? 0.9 : 0.35) * strength * S / dd;
+      lf.px += dx / dd * push; lf.py += dy / dd * push;
+    }
+  }
+  function slash(f) {
+    if (!$('fxArc').checked) return;
+    var wp = WEAPON[f.school.weapon];
+    var a0 = f.prevW, a1 = f.tgt[10];
+    if (f.school.weapon === 'none') {
+      if (KICKS.indexOf(f.move) < 0) return;
+      arcs.push({ f: f, kick: true, a0: f.tgt[6] - 55, a1: f.tgt[6], len: 0.50, life: 1 });
+      return;
+    }
+    if (Math.abs(a1 - a0) < 25) return;
+    arcs.push({ f: f, kick: false, a0: a0, a1: a1, len: wp.fwd, life: 1 });
+  }
+
+  /* ---------- what a beat does ---------- */
+  function exchange(strength, strong) {
+    if (V.fullLeft > 0) return;
+    var att = V.fullBeats % 2 ? L : R, def = att === L ? R : L;
+    setMove(att, pickOne(att.school.atk, [att.move]));
+    if (strong || Math.random() < 0.45) setMove(def, pickOne(def.school.atk, [def.move]));
+    else setMove(def, pickOne(def.school.def, [def.move]));
+    slash(att); slash(def);
+    impact(strength, false);
+    if (strong) { V.gold = 1; V.goldId++; }
+    if (audioActive() && Math.random() < 0.4) { V.followAt = performance.now() + V.period * 500; V.followWho = att; } else V.followAt = 0;
+    if (strong && audioActive() && $('fxStrobe').checked && !$('soft').checked) V.invertUntil = performance.now() + 55;
+  }
+  function startEclipse(beats) { if ($('fxEclipse').checked) V.eclipseBeats = beats; }
+  /* full-frame mode: the fighters step out and the whole picture becomes strobing shapes, beams, lasers or bars */
+  var FULL_MODES = [0, 1, 3];                     // strobe shapes, light beams, light bars
+  function nextFullMode(manual) {
+    V.fullIdx = (V.fullIdx + (manual ? 1 : 1 + Math.floor(Math.random() * 2))) % FULL_MODES.length;
+    V.fullMode = FULL_MODES[V.fullIdx];
+  }
+  function startFull(manual) {
+    nextFullMode(manual);
+    V.fullLeft = Number($('fullLen').value);
+    V.eclipseBeats = 0; V.followAt = 0;
+  }
+  function onDrop() {
+    if ($('fxFull').checked && $('fullTrig').value !== 'random' && Math.random() < Number($('fullChance').value)) startFull(false); else startEclipse(8);
+    newSchool(L, R); newSchool(R, L);
+    V.pal = (V.pal + 1) % PALS.length; V.seed = 1 + Math.random() * 40;
+    setMove(L, pickOne(L.school.atk, [L.move])); setMove(R, pickOne(R.school.atk, [R.move]));
+    slash(L); slash(R);
+    impact(1.2, true);
+    if (V.fullLeft === 0 && $('fxStrobe').checked && !$('soft').checked) V.invertUntil = performance.now() + 95;
+  }
+  function onBreakStart() { V.fullLeft = 0; setMove(L, 'guard'); setMove(R, 'guard'); }
+
+  var bgBoxes = Array.prototype.slice.call(document.querySelectorAll('input[data-bg]'));
+  var pills = Array.prototype.slice.call(document.querySelectorAll('.scene'));
+  function setScene(i, reseed) {
+    V.scene = i;
+    if (reseed) { V.seed = 1 + Math.random() * 40; V.pal = (V.pal + 1) % PALS.length; }
+    pills.forEach(function (el) { el.classList.toggle('current', Number(el.dataset.pill) === i); });
+  }
+  function nextScene() {
+    var list = bgBoxes.filter(function (b) { return b.checked; }).map(function (b) { return Number(b.dataset.bg); });
+    if (!list.length) return;
+    setScene(pickOne(list, [V.scene]), true);
+  }
+
+  /* ---------- audio graph ---------- */
+  var ctx = null, analyser = null, inputBus = null, volNode = null, fbuf = null;
+  var audioEl = new Audio(); audioEl.preload = 'auto';
+  var elSrc = null, objectUrl = null, noiseBuf = null;
+  var mode = 'idle';           // 'idle' | 'demo' | 'file' | 'live'
+  var liveStream = null, liveSrc = null, liveKind = '';
+  var demo = null;
+  var DEMO_BPM = 132;
+
+  function ensureCtx() {
+    if (!ctx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
+      inputBus = ctx.createGain();
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0;      // raw frames: we want the sudden jump, not a smoothed average
+      volNode = ctx.createGain();
+      volNode.gain.value = $('vol').value / 100;
+      inputBus.connect(analyser);            // files and the demo loop: analysed and heard
+      inputBus.connect(volNode);
+      volNode.connect(ctx.destination);
+      var silent = ctx.createGain();         // keeps the analyser running without sending live input to the speakers
+      silent.gain.value = 0;
+      analyser.connect(silent);
+      silent.connect(ctx.destination);
+      fbuf = new Float32Array(analyser.frequencyBinCount);
+      var n = Math.floor(ctx.sampleRate * 0.2);
+      noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate);
+      var d = noiseBuf.getChannelData(0);
+      for (var i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ctx.state === 'suspended') ctx.resume();
+  }
+
+  /* built-in loop: 8 bars full, 4 bars breakdown, 2 bars build-up, then the drop */
+  function kick(t) {
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(170, t);
+    o.frequency.exponentialRampToValueAtTime(46, t + 0.11);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.9, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.34);
+    o.connect(g); g.connect(inputBus);
+    o.start(t); o.stop(t + 0.36);
+  }
+  function burst(t, v, type, hz, len) {
+    var s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = noiseBuf;
+    f.type = type; f.frequency.value = hz;
+    g.gain.setValueAtTime(v, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + len);
+    s.connect(f); f.connect(g); g.connect(inputBus);
+    s.start(t); s.stop(t + len + 0.01);
+  }
+  function hat(t, v) { burst(t, v, 'highpass', 7500, 0.05); }
+  function snare(t, v) { burst(t, v, 'bandpass', 1900, 0.09); }
+  function bass(t, hz) {
+    var o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = 'sawtooth'; o.frequency.value = hz;
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(420, t);
+    f.frequency.exponentialRampToValueAtTime(120, t + 0.1);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.15, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.11);
+    o.connect(f); f.connect(g); g.connect(inputBus);
+    o.start(t); o.stop(t + 0.12);
+  }
+  function stab(t, v) {
+    [220, 261.6, 329.6].forEach(function (hz) {
+      var o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      o.type = 'square'; o.frequency.value = hz;
+      f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 1.2;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(v, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.22);
+      o.connect(f); f.connect(g); g.connect(inputBus);
+      o.start(t); o.stop(t + 0.24);
+    });
+  }
+  function demoStep(step, t) {
+    var s = step % 16, bar = Math.floor(step / 16) % 14;
+    if (bar < 8) {
+      if (s % 4 === 0) kick(t);
+      if (s % 4 === 2) hat(t, 0.22); else if (s % 2 === 1) hat(t, 0.06);
+      if (s % 4 !== 0) bass(t, bar % 4 === 3 ? 65.4 : 55);
+      if (bar >= 4 && (s === 3 || s === 10)) stab(t, 0.05);
+    } else if (bar < 12) {
+      if (s % 4 === 2) hat(t, 0.07);
+      if (s === 0 || s === 6 || s === 10) stab(t, 0.04);
+    } else {
+      var prog = ((bar - 12) * 16 + s) / 32;
+      if (bar === 13 || s % 2 === 0) snare(t, 0.10 + 0.30 * prog);
+      hat(t, 0.06 + 0.26 * prog);
+      if (s % 4 === 0) stab(t, 0.05 + 0.05 * prog);
+    }
+  }
+  function demoTick() {
+    var sixteenth = 60 / DEMO_BPM / 4;
+    while (demo.next < ctx.currentTime + 0.15) {
+      demoStep(demo.step, demo.next);
+      demo.next += sixteenth;
+      demo.step++;
+    }
+  }
+  function startDemo() {
+    ensureCtx();
+    stopLive();
+    audioEl.pause();
+    stopDemo();
+    resetDetector();
+    demo = { next: ctx.currentTime + 0.08, step: 0, timer: setInterval(demoTick, 40) };
+    mode = 'demo';
+    $('demoBtn').textContent = '停止示範節拍';
+    setStatus('正在播放<b>內建示範節拍</b>（' + DEMO_BPM + ' BPM）。約 15 秒後會進對峙、蓄力，再放大招。');
+    refreshPlayBtn();
+  }
+  function stopDemo() {
+    if (demo) { clearInterval(demo.timer); demo = null; }
+    $('demoBtn').textContent = '播放示範節拍';
+    if (mode === 'demo') mode = 'idle';
+  }
+
+  function loadFile(file) {
+    if (!file) return;
+    if (!/^(audio|video)\//.test(file.type) && !/\.(mp3|wav|flac|m4a|aac|ogg|opus|mp4)$/i.test(file.name)) {
+      setStatus('「' + escapeHtml(file.name) + '」不是音檔。請選 MP3、WAV、FLAC、M4A 這類檔案。');
+      return;
+    }
+    ensureCtx();
+    stopLive();
+    stopDemo();
+    resetDetector();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(file);
+    audioEl.src = objectUrl;
+    if (!elSrc) { elSrc = ctx.createMediaElementSource(audioEl); elSrc.connect(inputBus); }
+    mode = 'file';
+    $('seek').disabled = false;
+    var name = '<b>' + escapeHtml(file.name) + '</b>';
+    setStatus('正在播放 ' + name);
+    audioEl.play().catch(function () { setStatus('已載入 ' + name + '。按「播放」開始。'); });
+    refreshPlayBtn();
+  }
+  audioEl.addEventListener('error', function () {
+    if (mode === 'file') setStatus('這個檔案瀏覽器無法解碼。請換成 MP3 或 WAV 再試一次。');
+  });
+  audioEl.addEventListener('play', refreshPlayBtn);
+  audioEl.addEventListener('pause', refreshPlayBtn);
+  audioEl.addEventListener('ended', refreshPlayBtn);
+
+  function togglePlay() {
+    if (mode !== 'file') return;
+    ensureCtx();
+    if (audioEl.paused) audioEl.play().catch(function () {}); else audioEl.pause();
+  }
+  function refreshPlayBtn() {
+    var b = $('playBtn');
+    b.disabled = mode !== 'file';
+    b.textContent = (mode === 'file' && !audioEl.paused) ? '暫停' : '播放';
+  }
+  function audioActive() { return mode === 'demo' || mode === 'live' || (mode === 'file' && !audioEl.paused); }
+
+  /* ---------- live input: computer audio or an input device ---------- */
+  var RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  function stopLive() {
+    if (liveSrc) { try { liveSrc.disconnect(); } catch (e) {} liveSrc = null; }
+    if (liveStream) { liveStream.getTracks().forEach(function (t) { t.onended = null; t.stop(); }); liveStream = null; }
+    if (mode === 'live') mode = 'idle';
+    liveKind = '';
+    refreshLiveBtns();
+  }
+  function startLive(stream, kind, label) {
+    ensureCtx();
+    stopDemo();
+    audioEl.pause();
+    stopLive();
+    resetDetector();
+    liveStream = stream;
+    liveSrc = ctx.createMediaStreamSource(stream);
+    liveSrc.connect(analyser);
+    liveKind = kind;
+    mode = 'live';
+    stream.getTracks().forEach(function (t) {
+      t.onended = function () { stopLive(); setStatus('聲音來源已中斷，回到預覽畫面。'); refreshPlayBtn(); };
+    });
+    setStatus('正在跟著<b>' + escapeHtml(label) + '</b>。放音樂就會開始抓拍。');
+    refreshLiveBtns();
+    refreshPlayBtn();
+  }
+  function refreshLiveBtns() {
+    $('sysBtn').textContent = liveKind === 'sys' ? '停止跟隨' : '跟著電腦聲音';
+    $('micBtn').textContent = liveKind === 'mic' ? '停止輸入' : '音訊輸入裝置';
+  }
+  function captureSystem() {
+    if (liveKind === 'sys') { stopLive(); setStatus('已停止。現在是預覽畫面。'); return; }
+    var md = navigator.mediaDevices;
+    if (!md || !md.getDisplayMedia) { setStatus('這個瀏覽器不能擷取電腦聲音。請用電腦版 Chrome 或 Edge 開啟這個檔案。'); return; }
+    ensureCtx();
+    md.getDisplayMedia({ video: true, audio: RAW, systemAudio: 'include' }).then(function (stream) {
+      if (!stream.getAudioTracks().length) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        setStatus('有畫面但沒有聲音。再按一次，在分享視窗選「整個螢幕」或正在播音樂的分頁，並打開分享音訊的開關。');
+        return;
+      }
+      startLive(stream, 'sys', '電腦聲音');
+    }).catch(function (err) {
+      setStatus(err && err.name === 'NotAllowedError' ? '分享被取消或被瀏覽器擋下。再按一次並允許分享。' : '擷取失敗：' + (err && err.message ? escapeHtml(err.message) : '未知錯誤'));
+    });
+  }
+  function captureInput(deviceId) {
+    var md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia) { setStatus('這個瀏覽器不能使用音訊輸入裝置。請用電腦版 Chrome 或 Edge 開啟這個檔案。'); return; }
+    ensureCtx();
+    var audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    if (deviceId) audio.deviceId = { exact: deviceId };
+    md.getUserMedia({ audio: audio }).then(function (stream) {
+      var track = stream.getAudioTracks()[0];
+      startLive(stream, 'mic', track && track.label ? track.label : '音訊輸入裝置');
+      return md.enumerateDevices().then(function (list) {
+        var sel = $('dev'), cur = track && track.getSettings ? track.getSettings().deviceId : '';
+        sel.innerHTML = '';
+        list.filter(function (d) { return d.kind === 'audioinput'; }).forEach(function (d, i) {
+          var o = document.createElement('option');
+          o.value = d.deviceId; o.textContent = d.label || ('輸入裝置 ' + (i + 1));
+          if (d.deviceId === cur) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.hidden = sel.options.length < 2;
+      });
+    }).catch(function (err) {
+      setStatus(err && err.name === 'NotAllowedError' ? '沒有取得麥克風權限。請在瀏覽器網址列允許後再按一次。' : '無法開啟輸入裝置：' + (err && err.message ? escapeHtml(err.message) : '未知錯誤'));
+    });
+  }
+
+  function setStatus(html) { $('status').innerHTML = html; }
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmt(t) { if (!isFinite(t)) return '0:00'; var m = Math.floor(t / 60), s = Math.floor(t % 60); return m + ':' + (s < 10 ? '0' : '') + s; }
+
+
+
+  /* ---------- beat detector ----------
+     1. take the 30-150 Hz band (where a kick lives)
+     2. flux = how much that band grew since the previous frame
+     3. a beat is a flux spike above (recent average + k x recent spread), at most one per 0.24 s
+     4. tempo = average gap between recent beats, folded into 90-180 BPM
+     5. when no kick arrives on time, keep pulsing at the known tempo (a "ghost" beat) */
+  var HIST = 90, fluxHist = new Float32Array(HIST), histI = 0;
+  var prevLow = 0, peakFlux = 0, lastBeatAudio = -10, gaps = [], bpm = 0;
+  var fluxRef = 0, beatsSeen = 0, lastAnyBeat = -10, lastWasGhost = false, lastDrop = -100;
+  var maxLow = 1e-6, maxMid = 1e-6, maxHigh = 1e-6;
+  var M = 120, mFlux = new Float32Array(M), mThr = new Float32Array(M), mHit = new Uint8Array(M), mI = 0;
+
+  /* ---------- section tracker: full / break / build, plus the drop moment ---------- */
+  var SEC = { state: 'full', lowAvg: 0, lowRef: 1e-6, hiFast: 0, hiSlow: 0, quietT: 0, breakT: 0, silentT: 0, build: 0, drop: 0, energy: 1 };
+
+  function resetDetector() {
+    fluxHist.fill(0); histI = 0; prevLow = 0; peakFlux = 0; lastBeatAudio = -10; gaps = []; bpm = 0;
+    fluxRef = 0; beatsSeen = 0; lastAnyBeat = -10; lastWasGhost = false; lastDrop = -100;
+    maxLow = maxMid = maxHigh = 1e-6;
+    mFlux.fill(0); mThr.fill(0); mHit.fill(0);
+    SEC.state = 'full'; SEC.lowAvg = 0; SEC.lowRef = 1e-6; SEC.hiFast = 0; SEC.hiSlow = 0;
+    SEC.quietT = 0; SEC.breakT = 0; SEC.silentT = 0; SEC.build = 0; SEC.drop = 0; SEC.energy = 1;
+    V.fullBeats = 0;
+    $('bpm').textContent = '--';
+  }
+  function band(lo, hi) {
+    var binHz = ctx.sampleRate / analyser.fftSize;
+    var i0 = Math.max(1, Math.round(lo / binHz)), i1 = Math.min(fbuf.length - 1, Math.round(hi / binHz));
+    var s = 0;
+    for (var i = i0; i <= i1; i++) { var db = fbuf[i]; if (db > -120) s += Math.pow(10, db / 20); }
+    return s / (i1 - i0 + 1);
+  }
+
+  function fireDrop(now) {
+    lastDrop = now;
+    SEC.state = 'full'; SEC.build = 0; SEC.drop = 1; SEC.energy = 1; SEC.quietT = 0;
+    SEC.lowAvg = Math.max(SEC.lowAvg, SEC.lowRef * 0.6);
+    V.fullBeats = 0;
+    onDrop();
+  }
+  function updateSection(low, mid, high, dt, now) {
+    var useSec = $('sections').checked;
+    var audible = low > maxLow * 0.04 || mid > maxMid * 0.04 || high > maxHigh * 0.04;
+    SEC.lowAvg += (low - SEC.lowAvg) * (1 - Math.exp(-dt / 1.0));
+    SEC.lowRef = Math.max(SEC.lowRef * Math.exp(-dt / 60), SEC.lowAvg);
+    var mh = mid + high * 2;
+    SEC.hiFast += (mh - SEC.hiFast) * (1 - Math.exp(-dt / 1.0));
+    SEC.hiSlow += (mh - SEC.hiSlow) * (1 - Math.exp(-dt / 6.0));
+    var ratio = SEC.lowAvg / SEC.lowRef;
+
+    SEC.silentT = audible ? 0 : SEC.silentT + dt;
+    if (!useSec || SEC.silentT > 3) {
+      SEC.state = 'full'; SEC.build = 0; SEC.quietT = 0;
+    } else if (SEC.state === 'full') {
+      if (ratio < 0.4 && beatsSeen >= 8) {
+        SEC.quietT += dt;
+        if (SEC.quietT > 0.8) {
+          SEC.state = 'break'; SEC.breakT = 0; SEC.build = 0; SEC.hiSlow = SEC.hiFast;
+          onBreakStart();
+        }
+      } else SEC.quietT = 0;
+    } else {
+      SEC.breakT += dt;
+      if (SEC.state === 'break' && SEC.breakT > 2 && SEC.hiFast > SEC.hiSlow * 1.15) SEC.state = 'build';
+      if (SEC.state === 'build') SEC.build = Math.min(1, SEC.build + dt / 6);
+      if (ratio > 0.62) {                          // the low end came back without a clean first kick
+        if (SEC.breakT > 3 && now - lastDrop > 8) fireDrop(now);
+        else { SEC.state = 'full'; SEC.build = 0; SEC.quietT = 0; }
+      }
+    }
+    SEC.drop *= Math.exp(-dt / 0.9);
+    var target = SEC.state === 'full' ? 1 : 0.42 + 0.45 * SEC.build;
+    SEC.energy += (target - SEC.energy) * (1 - Math.exp(-dt / 0.4));
+    return SEC.silentT < 1.5;
+  }
+
+  function analyse(dt) {
+    analyser.getFloatFrequencyData(fbuf);
+    var low = band(30, 150), mid = band(300, 2500), high = band(5000, 12000);
+    var flux = Math.max(0, low - prevLow);
+    prevLow = low;
+    var now = ctx.currentTime;
+    var audible = updateSection(low, mid, high, dt, now);
+
+    var mean = 0, i;
+    for (i = 0; i < HIST; i++) mean += fluxHist[i];
+    mean /= HIST;
+    var sd = 0;
+    for (i = 0; i < HIST; i++) { var dv = fluxHist[i] - mean; sd += dv * dv; }
+    sd = Math.sqrt(sd / HIST);
+    peakFlux = Math.max(peakFlux * 0.997, flux);
+    var k = 3.6 - ($('sens').value / 100) * 2.8;           // slider right = lower threshold
+    var thr = Math.max(mean + k * sd, peakFlux * 0.22, 1e-5);
+    var hit = flux > thr && low > 0.001 && (now - lastBeatAudio) > 0.24;
+    fluxHist[histI++ % HIST] = flux;
+
+    var inBreak = SEC.state !== 'full';
+    if (hit && inBreak && fluxRef > 0 && flux < 0.4 * fluxRef) hit = false;   // ignore faint low-end bumps inside a breakdown
+
+    mFlux[mI] = flux; mThr[mI] = thr; mHit[mI] = hit ? 1 : 0; mI = (mI + 1) % M;
+
+    if (hit) {
+      var gap = now - lastBeatAudio;
+      lastBeatAudio = now;
+      beatsSeen++;
+      if (!inBreak) fluxRef = fluxRef ? fluxRef + (flux - fluxRef) * 0.12 : flux;
+      if (gap < 2) {
+        while (gap < 60 / 180) gap *= 2;
+        while (gap > 60 / 90) gap /= 2;
+        gaps.push(gap);
+        if (gaps.length > 16) gaps.shift();
+        if (gaps.length >= 4) {
+          var sorted = gaps.slice().sort(function (a, b) { return a - b; });
+          var med = sorted[Math.floor(sorted.length / 2)];
+          var sum = 0, cnt = 0;
+          for (var gi = 0; gi < sorted.length; gi++) {
+            if (Math.abs(sorted[gi] - med) < med * 0.12) { sum += sorted[gi]; cnt++; }
+          }
+          var avg = cnt ? sum / cnt : med;
+          bpm = 60 / avg;
+          V.period = avg;
+          $('bpm').textContent = String(Math.round(bpm));
+        }
+      }
+      if (inBreak && SEC.breakT > 3 && now - lastDrop > 8 && $('sections').checked) fireDrop(now);
+      var strength = fluxRef ? Math.max(0.5, Math.min(1.15, flux / fluxRef)) : 1;
+      if (SEC.drop > 0.9) strength = 1.3;
+      var resync = lastWasGhost && (now - lastAnyBeat) < 0.3 * V.period;
+      lastAnyBeat = now; lastWasGhost = false;
+      if (resync) { V.kick = Math.max(V.kick, strength); V.lastBeatPerf = performance.now() / 1000; }
+      else onBeat(strength, false);
+    } else if (bpm > 0 && beatsSeen >= 8 && audible && now >= lastAnyBeat + V.period * (lastWasGhost ? 1.0 : 1.18)) {
+      lastAnyBeat += V.period;                       // stay on the grid the real kicks set
+      if (now - lastAnyBeat > V.period) lastAnyBeat = now;
+      lastWasGhost = true;
+      onBeat(inBreak ? 0.32 + 0.55 * SEC.build : 0.6, true);
+    }
+
+    maxLow = Math.max(maxLow * 0.9995, low); maxMid = Math.max(maxMid * 0.9995, mid); maxHigh = Math.max(maxHigh * 0.9995, high);
+    V.low += (low / maxLow - V.low) * 0.35;
+    V.mid += (mid / maxMid - V.mid) * 0.30;
+    V.high += (high / maxHigh - V.high) * 0.45;
+  }
+
+
+
+  var dots = Array.prototype.slice.call($('dots').children);
+  var bpmEl = $('bpm');
+  function onBeat(strength, ghost) {
+    V.kick = strength;
+    V.beat++;
+    V.lastBeatPerf = performance.now() / 1000;
+    var soft = $('soft').checked;
+    if ($('shake').checked && !soft) {
+      V.shakeX = (Math.random() - 0.5) * 0.016 * strength;
+      V.shakeY = (Math.random() - 0.5) * 0.016 * strength;
+    }
+    if (V.eclipseBeats > 0) V.eclipseBeats--;
+    if (V.fullLeft > 0) { V.fullLeft--; if (V.fullLeft === 0) V.sinceFull = 0; else if (V.fullLeft % 8 === 0) nextFullMode(false); }
+    if (SEC.state === 'full') {
+      V.fullBeats++;
+      if (V.fullLeft === 0) {
+        V.sinceFull++;
+        // random entry: checked once a bar, never sooner than 16 beats after the last one
+        if (audioActive() && $('fxFull').checked && $('fullTrig').value !== 'drop' && V.sinceFull >= 16 && V.fullBeats % 4 === 0
+            && Math.random() < 4 / Number($('fullEvery').value)) startFull(false);
+      }
+      exchange(strength, V.fullBeats % 4 === 1);
+      var every = Number($('cut').value);
+      if (every > 0 && V.fullBeats % every === 0) {
+        nextScene();
+        V.cuts++;
+        if (V.cuts % 2) newSchool(L, R); else newSchool(R, L);
+      }
+      if (V.fullBeats % 32 === 0 && V.eclipseBeats === 0) startEclipse(4);
+    } else if (SEC.state === 'build') {
+      if (L.move !== 'charge') { setMove(L, 'charge'); setMove(R, 'charge'); }
+    } else if (L.move !== 'guard') {
+      setMove(L, 'guard'); setMove(R, 'guard');
+    }
+    var pos = (V.beat - 1) % 4;
+    dots.forEach(function (d, i) { d.classList.toggle('on', i === pos); });
+    if (!ghost) {
+      bpmEl.classList.add('hit');
+      setTimeout(function () { bpmEl.classList.remove('hit'); }, 90);
+    }
+  }
+
+  var secEl = $('sec'), lastSecKey = '';
+  function refreshChips() {
+    var key = V.fullLeft > 0 ? 'fullmode' : !audioActive() ? 'idle' : SEC.drop > 0.35 ? 'drop' : SEC.state;
+    if (key !== lastSecKey) {
+      lastSecKey = key;
+      secEl.dataset.s = key === 'fullmode' ? 'drop' : key;
+      secEl.textContent = { idle: '預覽', full: '過招', 'break': '對峙', build: '蓄力', drop: '大招', fullmode: '全頻' }[key];
+    }
+  }
+
+  /* ---------- detection meter ---------- */
+  var meter = $('meter'), m2 = meter.getContext('2d');
+  function drawMeter() {
+    var w = meter.width, h = meter.height, bw = w / M, i, peak = 1e-6;
+    for (i = 0; i < M; i++) peak = Math.max(peak, mFlux[i], mThr[i]);
+    m2.clearRect(0, 0, w, h);
+    for (i = 0; i < M; i++) {
+      var j = (mI + i) % M;
+      var bh = Math.min(1, mFlux[j] / peak) * (h - 6);
+      m2.fillStyle = mHit[j] ? '#c8372a' : 'rgba(243,235,224,0.38)';
+      m2.fillRect(i * bw, h - bh - 2, Math.max(1, bw - 1), bh + (mHit[j] ? 2 : 0));
+    }
+    var ty = h - 2 - Math.min(1, mThr[(mI + M - 1) % M] / peak) * (h - 6);
+    m2.fillStyle = '#8fc9b0';
+    m2.fillRect(0, ty, w, 2);
+  }
+
+  /* ---------- silhouette layer drawing ---------- */
+  function line(pts, w) {
+    c2.lineWidth = w;
+    c2.beginPath();
+    c2.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) c2.lineTo(pts[i][0], pts[i][1]);
+    c2.stroke();
+  }
+  function disc(p, r) { c2.beginPath(); c2.arc(p[0], p[1], r, 0, 6.2832); c2.fill(); }
+  function poly(pts) {
+    c2.beginPath();
+    c2.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) c2.lineTo(pts[i][0], pts[i][1]);
+    c2.closePath(); c2.fill();
+  }
+  function unit(a, b) { var dx = b[0] - a[0], dy = b[1] - a[1], l = Math.sqrt(dx * dx + dy * dy) || 1; return [dx / l, dy / l]; }
+  function along(a, b, u) { return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]; }
+  /* a tapered limb with a little muscle swell a third of the way down */
+  function limb(a, b, wa, wb, swell) {
+    var d = unit(a, b), nx = -d[1], ny = d[0], m = along(a, b, 0.35), hb = Math.max(wa, wb) / 2 + swell * 2;
+    c2.beginPath();
+    c2.moveTo(a[0] + nx * wa / 2, a[1] + ny * wa / 2);
+    c2.quadraticCurveTo(m[0] + nx * hb, m[1] + ny * hb, b[0] + nx * wb / 2, b[1] + ny * wb / 2);
+    c2.lineTo(b[0] - nx * wb / 2, b[1] - ny * wb / 2);
+    c2.quadraticCurveTo(m[0] - nx * hb, m[1] - ny * hb, a[0] - nx * wa / 2, a[1] - ny * wa / 2);
+    c2.closePath(); c2.fill();
+    disc(a, wa / 2); disc(b, wb / 2);
+  }
+  /* a thin line left unpainted along a limb, the way ink figures mark muscle and cloth */
+  function seam(a, b, off, from, to, bend) {
+    var d = unit(a, b), nx = -d[1], ny = d[0], p0 = along(a, b, from), p1 = along(a, b, to);
+    c2.beginPath();
+    c2.moveTo(p0[0] + nx * off, p0[1] + ny * off);
+    c2.quadraticCurveTo((p0[0] + p1[0]) / 2 + nx * (off + bend), (p0[1] + p1[1]) / 2 + ny * (off + bend), p1[0] + nx * off * 0.5, p1[1] + ny * off * 0.5);
+    c2.stroke();
+  }
+  function cross(a, b, u, half) {
+    var d = unit(a, b), nx = -d[1], ny = d[0], p = along(a, b, u);
+    c2.beginPath(); c2.moveTo(p[0] + nx * half, p[1] + ny * half); c2.lineTo(p[0] - nx * half, p[1] - ny * half); c2.stroke();
+  }
+  function toe(knee, foot) {
+    var ang = Math.atan2(foot[0] - knee[0], foot[1] - knee[1]) * 180 / Math.PI + 85, d = dirv(ang);
+    return [foot[0] + d[0] * 0.088, foot[1] + d[1] * 0.088];
+  }
+  function drawBody(j, school, t, k, inner) {
+    c2.lineCap = 'round'; c2.lineJoin = 'round';
+    var armed = school.weapon !== 'none';
+    // cloth tails behind the waist
+    var sx = j.pel[0] - 0.05, sy = j.pel[1] - 0.06, sw = Math.sin(t * 5 + sx * 9) * 0.03, tails = school.robe ? 2 : 1, q;
+    for (q = 0; q < tails; q++) {
+      var ex = sx - 0.26 - 0.10 * q - 0.12 * k, ey = sy + 0.10 + 0.10 * q - sw * (q ? -1 : 1);
+      c2.beginPath();
+      c2.moveTo(sx, sy - 0.03);
+      c2.quadraticCurveTo(sx - 0.12, sy - 0.02 + sw, ex, ey);
+      c2.quadraticCurveTo(sx - 0.10, sy + 0.07 + sw * 0.5, sx, sy + 0.05);
+      c2.closePath(); c2.fill();
+    }
+    // legs, back one first
+    limb(j.hipB, j.kB, 0.092, 0.060, 0.010); limb(j.kB, j.fB, 0.058, 0.034, 0.012); limb(j.fB, toe(j.kB, j.fB), 0.042, 0.022, 0);
+    limb(j.hipF, j.kF, 0.098, 0.064, 0.012); limb(j.kF, j.fF, 0.062, 0.036, 0.014); limb(j.fF, toe(j.kF, j.fF), 0.044, 0.024, 0);
+    // trunks
+    disc(j.pel, 0.070);
+    limb(j.pel, along(j.hipB, j.kB, 0.50), 0.112, 0.100, 0); limb(j.pel, along(j.hipF, j.kF, 0.52), 0.118, 0.104, 0);
+    // torso: hips, drawn-in waist, deep chest
+    var d = unit(j.pel, j.chest), nx = -d[1], ny = d[0], w = along(j.pel, j.chest, 0.42), c = along(j.pel, j.chest, 0.94);
+    c2.beginPath();
+    c2.moveTo(j.pel[0] + nx * 0.064, j.pel[1] + ny * 0.064);
+    c2.quadraticCurveTo(w[0] + nx * 0.040, w[1] + ny * 0.040, c[0] + nx * 0.078, c[1] + ny * 0.078);
+    c2.lineTo(c[0] - nx * 0.078, c[1] - ny * 0.078);
+    c2.quadraticCurveTo(w[0] - nx * 0.044, w[1] - ny * 0.044, j.pel[0] - nx * 0.064, j.pel[1] - ny * 0.064);
+    c2.closePath(); c2.fill();
+    disc(j.chest, 0.074); disc([j.chest[0] - nx * 0.022, j.chest[1] - ny * 0.022 + 0.02], 0.062);
+    disc(j.shF, 0.050); disc(j.shB, 0.046); disc(j.hipF, 0.058); disc(j.hipB, 0.056);
+    // arms
+    limb(j.shB, j.eB, 0.056, 0.046, 0.006); limb(j.eB, j.hB, 0.046, 0.032, 0.006); disc(j.hB, armed ? 0.032 : 0.040);
+    limb(j.shF, j.eF, 0.060, 0.048, 0.007); limb(j.eF, j.hF, 0.048, 0.034, 0.007); disc(j.hF, armed ? 0.034 : 0.042);
+    if (school.robe) poly([j.eF, j.hF, [(j.eF[0] + j.hF[0]) / 2 - 0.03, (j.eF[1] + j.hF[1]) / 2 + 0.085]]);
+    // neck and head
+    limb(j.chest, j.head, 0.062, 0.050, 0);
+    var hx = j.head[0], hy = j.head[1], hd = unit(j.chest, j.head), wv = Math.sin(t * 6) * 0.015;
+    c2.beginPath(); c2.ellipse(hx, hy, 0.056, 0.066, Math.atan2(hd[0], -hd[1]), 0, 6.2832); c2.fill();
+    if (school.head === 'hat') poly([[hx - 0.17, hy - 0.025], [hx + 0.17, hy - 0.025], [hx + 0.01, hy - 0.115]]);
+    else if (school.head !== 'bald') {
+      disc([hx - 0.014, hy - 0.022], 0.060);
+      poly([[hx - 0.045, hy - 0.058], [hx - 0.125 - 0.04 * k, hy - 0.040 + wv], [hx - 0.055, hy - 0.020]]);
+      poly([[hx - 0.055, hy - 0.030], [hx - 0.135 - 0.05 * k, hy + 0.004 - wv], [hx - 0.050, hy + 0.012]]);
+      if (school.head === 'bun') disc([hx - 0.02, hy - 0.080], 0.030);
+      if (school.head === 'band' || school.head === 'tail') {
+        var lenT = school.head === 'tail' ? 0.30 : 0.17;
+        c2.lineWidth = school.head === 'tail' ? 0.030 : 0.016;
+        c2.beginPath(); c2.moveTo(hx - 0.04, hy - 0.03);
+        c2.quadraticCurveTo(hx - 0.13, hy - 0.07 + wv * 1.5, hx - lenT - 0.08 * k, hy + 0.03 - wv * 3);
+        c2.stroke();
+      }
+    }
+    if (j.wa) { c2.lineCap = 'round'; line([j.wa, j.wb], 0.024); }
+    if (!inner) return;
+    // unpainted contour lines
+    c2.save();
+    c2.shadowBlur = 0; c2.shadowColor = 'transparent';
+    c2.globalCompositeOperation = 'destination-out';
+    c2.lineCap = 'round'; c2.lineWidth = 0.0085;
+    seam(j.hipF, j.kF, 0.020, 0.50, 0.92, 0.008); seam(j.kF, j.fF, -0.012, 0.08, 0.75, -0.010);
+    seam(j.hipB, j.kB, -0.018, 0.50, 0.90, -0.006); seam(j.kB, j.fB, 0.010, 0.10, 0.70, 0.008);
+    seam(j.shF, j.eF, 0.012, 0.25, 0.90, 0.006); seam(j.eF, j.hF, -0.009, 0.10, 0.80, -0.005);
+    seam(j.shB, j.eB, -0.011, 0.30, 0.88, -0.005);
+    seam(j.pel, j.chest, 0.026, 0.30, 0.86, 0.016); seam(j.pel, j.chest, -0.030, 0.50, 0.90, -0.008);
+    c2.lineWidth = 0.011;
+    cross(j.pel, j.chest, 0.14, 0.066);
+    c2.lineWidth = 0.0085;
+    cross(j.hipF, j.kF, 0.50, 0.050); cross(j.hipB, j.kB, 0.48, 0.046);
+    c2.restore();
+  }
+  function drawFighter(f, pose, x, gy, S, k, t, color, alpha, glow, inner) {
+    var j = joints(pose, k, Math.sin(t * 2.2 + f.dir) * 1.4);
+    addWeapon(j, f.school);
+    c2.save();
+    c2.translate(x, gy); c2.scale(f.dir * S, S);
+    c2.globalAlpha = alpha;
+    c2.fillStyle = c2.strokeStyle = color;
+    if (glow) { c2.shadowColor = glow; c2.shadowBlur = S * 0.06; }
+    drawBody(j, f.school, t, k, inner);
+    c2.restore();
+    return j;
+  }
+
+  function addWeapon(j, school) {
+    var wp = WEAPON[school.weapon];
+    if (!wp.fwd) return;
+    var d = dirv(j.w);
+    j.wa = [j.hF[0] - d[0] * wp.back, j.hF[1] - d[1] * wp.back];
+    j.wb = [j.hF[0] + d[0] * wp.fwd, j.hF[1] + d[1] * wp.fwd];
+  }
+
+  /* ---------- overhead view: the same skeletons stood on a ground plane and seen through a raised camera ---------- */
+  var CAM = { dist: 4.2, pitch: 32 * Math.PI / 180, fov: 66 * Math.PI / 180, ty: 0.42, yaw: 0, c: [0, 3, -3.5], F: 500, cy: 1, sy: 0, sp: 0.53, cp: 0.85 };
+  function camSetup() {
+    var deg = Number($('tiltAngle').value) + ($('tiltSway').checked ? 9 * Math.sin(V.swayT) : 0);   // slider sets the middle; the camera rises and sinks around it
+    CAM.pitch = Math.max(18, Math.min(62, deg)) * Math.PI / 180;
+    CAM.sp = Math.sin(CAM.pitch); CAM.cp = Math.cos(CAM.pitch);
+    CAM.c = [0, CAM.ty + CAM.dist * CAM.sp, -CAM.dist * CAM.cp];
+    CAM.F = (H / 2) / Math.tan(CAM.fov / 2);
+    CAM.cy = Math.cos(CAM.yaw); CAM.sy = Math.sin(CAM.yaw);
+  }
+  /* world (X right, Y up, Z away) to screen pixels; also returns pixels-per-unit and depth */
+  function proj(X, Y, Z) {
+    var x = X * CAM.cy - Z * CAM.sy, z = X * CAM.sy + Z * CAM.cy;
+    var vy = Y - CAM.c[1], vz = z - CAM.c[2];
+    var zc = Math.max(0.3, -vy * CAM.sp + vz * CAM.cp), yc = vy * CAM.cp + vz * CAM.sp, s = CAM.F / zc;
+    return [W / 2 + x * s, H / 2 - yc * s, s, zc];
+  }
+  /* how far each joint sits to the side of the body's centre line (near side positive) */
+  var LAT = { shF: 0.085, eF: 0.095, hF: 0.07, wa: 0.07, wb: 0.07, hipF: 0.055, kF: 0.065, fF: 0.07,
+              shB: -0.085, eB: -0.095, hB: -0.07, hipB: -0.055, kB: -0.065, fB: -0.07 };
+  function fighterWorld(f, phi) {
+    var c = Math.cos(phi), s = Math.sin(phi), a = phi + f.yaw;
+    return { x: -f.dir * V.sep * c, z: -f.dir * V.sep * s, ax: f.dir * Math.cos(a), az: f.dir * Math.sin(a), lx: Math.sin(a), lz: -Math.cos(a) };
+  }
+  function tiltJoints(f, pose, kk, t, fw, shadow) {
+    var jm = joints(pose, kk, Math.sin(t * 2.2 + f.dir) * 1.4);
+    addWeapon(jm, f.school);
+    var q0 = proj(fw.x, 0.5, fw.z), q1 = proj(fw.x + fw.ax * 0.2, 0.5, fw.z + fw.az * 0.2), sc = q0[2], out = {}, n, p, X, Y, Z, q, zl;
+    // which way the fighter faces on screen decides which side hair and cloth trail off to
+    if (Math.abs(q1[0] - q0[0]) > sc * 0.03) f.flip = q1[0] > q0[0] ? 1 : -1;
+    for (n in jm) {
+      p = jm[n];
+      if (!p || p.length !== 2) continue;
+      zl = LAT[n] || 0;
+      X = fw.x + fw.ax * p[0] + fw.lx * zl; Z = fw.z + fw.az * p[0] + fw.lz * zl; Y = -p[1];
+      if (shadow) { X += Y * 0.45; Z += Y * 0.70; Y = 0; }      // cast along the ground, away from the light
+      q = proj(X, Y, Z);
+      out[n] = [f.flip * q[0] / sc, q[1] / sc];
+    }
+    out.sc = sc; out.jm = jm; out.flip = f.flip;
+    return out;
+  }
+  function drawTiltFighter(f, tj, color, alpha, glow, inner, t, k) {
+    c2.save();
+    c2.scale(tj.flip * tj.sc, tj.sc);
+    c2.globalAlpha = alpha;
+    c2.fillStyle = c2.strokeStyle = color;
+    if (glow) { c2.shadowColor = glow; c2.shadowBlur = tj.sc * 0.06; }
+    drawBody(tj, f.school, t, k, inner);
+    c2.restore();
+  }
+  function hashN(n) { var x = Math.sin(n * 127.1 + V.seed * 3.7) * 43758.5453; return x - Math.floor(x); }
+  function ringH(th, l) { return 0.5 + 0.30 * Math.sin(3 * th + l * 2.1 + V.seed) + 0.14 * Math.sin(7 * th + l * 5.3) + 0.06 * Math.sin(13 * th + l); }
+  /* an ink peak: dark at the summit, dissolving into mist at its foot; always turned to face the camera */
+  function drawPeak(X, Z, w, h, id, col) {
+    var n = 14, u, f, prof, q, pts = [], top = 1e9, b = proj(X, 0, Z);
+    for (u = 0; u <= n; u++) {
+      f = u / n;
+      prof = Math.pow(Math.max(0, 1 - Math.abs(f - 0.5 - 0.12 * (hashN(id) - 0.5)) * 2), 0.8);
+      prof = Math.max(prof, 0.55 * Math.pow(Math.max(0, 1 - Math.abs(f - 0.26 - 0.3 * hashN(id + 5)) * 3.2), 0.9));
+      q = proj(X + (f - 0.5) * w * CAM.cy, h * prof * (0.86 + 0.28 * hashN(id * 7 + u)), Z - (f - 0.5) * w * CAM.sy);
+      pts.push(q); top = Math.min(top, q[1]);
+    }
+    var g = c2.createLinearGradient(0, top, 0, b[1]);
+    g.addColorStop(0, css(col, 0.92)); g.addColorStop(0.55, css(col, 0.55)); g.addColorStop(1, css(col, 0));
+    c2.fillStyle = g;
+    c2.beginPath(); c2.moveTo(pts[0][0], b[1]);
+    for (u = 0; u <= n; u++) c2.lineTo(pts[u][0], pts[u][1]);
+    c2.lineTo(pts[n][0], b[1]); c2.closePath(); c2.fill();
+  }
+  function tiltProps(add, addDepth, mid, pal, t, k, e) {
+    var sc = V.scene, i, dark = [0.01, 0.01, 0.015];
+    if (sc !== 2) {                                   // a ring of ridgelines around the whole horizon
+      var thc = Math.atan2(CAM.cy, CAM.sy);
+      [[85, 5.0, 6.0], [62, 4.0, 4.5], [45, 3.0, 3.5]].forEach(function (r, l) {
+        addDepth(r[0], function () {
+          var tone = sc >= 3 ? mix3([0.50, 0.51, 0.52], pal.hor, 0.62 - 0.17 * l) : mix3(mix3(pal.ink, pal.hor, 0.45), pal.hor, 0.45 - 0.15 * l);
+          var u, th, q, first = true, q0, q1;
+          c2.fillStyle = css(mix3(tone, dark, e));
+          c2.beginPath();
+          for (u = -1.3; u <= 1.3001; u += 0.04) {
+            th = thc + u;
+            q = proj(Math.cos(th) * r[0], r[1] + r[2] * ringH(th, l), Math.sin(th) * r[0]);
+            if (first) { q0 = proj(Math.cos(th) * r[0], 0, Math.sin(th) * r[0]); c2.moveTo(q0[0], q0[1]); first = false; }
+            c2.lineTo(q[0], q[1]);
+          }
+          q1 = proj(Math.cos(thc + 1.3) * r[0], 0, Math.sin(thc + 1.3) * r[0]);
+          c2.lineTo(q1[0], q1[1]); c2.closePath(); c2.fill();
+        });
+      });
+    }
+    if (sc === 0) {
+      // pagodas and halls on every side, so some temple is always in view as the place turns
+      [[0, 6.0, 2.3, 4.4], [-5.6, 3.2, 1.7, 3.2], [5.8, 2.6, 1.9, 3.6], [-4.6, -5.0, 1.6, 3.0], [5.0, -5.4, 1.8, 3.4], [0.4, -7.4, 2.1, 4.0], [-8.2, -0.8, 2.2, 4.2], [8.6, -1.8, 2.0, 3.8], [3.5, 10.5, 3.0, 5.6], [-4.0, -11.0, 3.0, 5.6]].forEach(function (p) {
+        add(p[0], p[1], function () {
+          var b = proj(p[0], 0, p[1]), tp = proj(p[0], p[3], p[1]);
+          c2.fillStyle = css(mid);
+          drawPagoda(b[0], b[1], p[2] * b[2], b[1] - tp[1]);
+        }, p[2]);
+      });
+      for (i = 0; i < 8; i++) (function (i) {
+        var ang = i * 0.7854 + 0.39, X = Math.cos(ang) * 3.3, Z = Math.sin(ang) * 3.3;
+        add(X, Z, function () {
+          var b = proj(X, 0, Z), tp = proj(X, 0.85, Z), s = b[2];
+          c2.strokeStyle = c2.fillStyle = css(mid); c2.lineWidth = s * 0.05; c2.lineCap = 'butt';
+          c2.beginPath(); c2.moveTo(b[0], b[1]); c2.lineTo(tp[0], tp[1]); c2.stroke();
+          c2.fillRect(tp[0] - s * 0.11, tp[1] - s * 0.20, s * 0.22, s * 0.22);
+          var g = c2.createRadialGradient(tp[0], tp[1] - s * 0.09, 0, tp[0], tp[1] - s * 0.09, s * 0.7);
+          g.addColorStop(0, css(pal.orb, (0.35 + 0.5 * k) * (1 - e))); g.addColorStop(1, css(pal.orb, 0));
+          c2.fillStyle = g; c2.fillRect(tp[0] - s * 0.7, tp[1] - s * 0.8, s * 1.4, s * 1.4);
+        });
+      })(i);
+    } else if (sc === 1) {
+      for (i = 0; i < 52; i++) (function (i) {          // a dense bamboo grove all round
+        var ang = hashN(i) * 6.2832, rad = 2.8 + hashN(i + 40) * 6.0, X = Math.cos(ang) * rad, Z = Math.sin(ang) * rad;
+        add(X, Z, function () {
+          var sway = Math.sin(t * 0.7 + i * 1.7) * 0.14 + k * 0.06 * (i % 2 ? 1 : -1), hgt = 5.0 + 2.0 * hashN(i + 70);
+          var b = proj(X, 0, Z), tp = proj(X + sway * CAM.cy, hgt, Z - sway * CAM.sy), n, m, q, sd, wd = 0.09 + 0.07 * hashN(i + 9);
+          c2.strokeStyle = c2.fillStyle = css(mid); c2.lineCap = 'butt'; c2.lineWidth = b[2] * wd;
+          c2.beginPath(); c2.moveTo(b[0], b[1]); c2.lineTo(tp[0], tp[1]); c2.stroke();
+          for (n = 1; n < 8; n++) {
+            q = proj(X + sway * (n / 8) * CAM.cy, hgt * n / 8, Z - sway * (n / 8) * CAM.sy);
+            c2.fillRect(q[0] - q[2] * wd * 0.75, q[1], q[2] * wd * 1.5, q[2] * 0.03);
+            if (n > 1 && (n + i) % 2 === 0) {
+              sd = hashN(i + n) > 0.5 ? 1 : -1;
+              for (m = 0; m < 4; m++) {
+                c2.beginPath(); c2.moveTo(q[0], q[1]);
+                c2.quadraticCurveTo(q[0] + sd * q[2] * 0.35, q[1] - q[2] * 0.08 + m * q[2] * 0.10, q[0] + sd * q[2] * (0.70 + 0.07 * m), q[1] + q[2] * (0.06 + 0.18 * m));
+                c2.quadraticCurveTo(q[0] + sd * q[2] * 0.30, q[1] + q[2] * 0.09 + m * q[2] * 0.10, q[0], q[1]);
+                c2.fill();
+              }
+            }
+          }
+        }, 0.2);
+      })(i);
+    } else if (sc === 2) {
+      for (i = 0; i < 26; i++) (function (i) {          // two rings of hall columns
+        var inner = i < 10, ang = inner ? i * 0.6283 + 0.31 : (i - 10) * 0.3927 + 0.1, rad = inner ? 4.3 : 8.2;
+        var X = Math.cos(ang) * rad, Z = Math.sin(ang) * rad;
+        add(X, Z, function () {
+          var b = proj(X, 0, Z), tp = proj(X, 6.5, Z), s = b[2];
+          c2.fillStyle = css(mid);
+          c2.beginPath(); c2.moveTo(b[0] - s * 0.26, b[1]); c2.lineTo(b[0] + s * 0.26, b[1]);
+          c2.lineTo(tp[0] + tp[2] * 0.26, tp[1]); c2.lineTo(tp[0] - tp[2] * 0.26, tp[1]); c2.closePath(); c2.fill();
+          c2.fillRect(b[0] - s * 0.38, b[1] - s * 0.12, s * 0.76, s * 0.14);
+        }, 0.3);
+      })(i);
+    } else {
+      if (sc === 4) {
+        for (i = 0; i < 18; i++) (function (i) {        // ink peaks standing all round the plain
+          var ang = i / 18 * 6.2832 + hashN(i + 11) * 0.25, rad = 3.8 + hashN(i + 12) * 4.2, X = Math.cos(ang) * rad, Z = Math.sin(ang) * rad;
+          var w = 2.0 + 2.2 * hashN(i + 13), h = 1.8 + 2.4 * hashN(i + 14);
+          add(X, Z, function () {
+            var d = proj(X, 0, Z)[3];
+            drawPeak(X, Z, w, h, i * 3 + 1, mix3(mix3([0.09, 0.09, 0.10], [0.93, 0.925, 0.91], Math.max(0, Math.min(0.50, (d - 4) / 22))), dark, e));
+          }, w * 0.5);
+        })(i);
+      }
+      for (i = 0; i < 26; i++) (function (i) {          // rocks and grass on the paper ground
+        var ang = hashN(i + 3) * 6.2832, rad = 2.9 + hashN(i + 60) * 5.5, X = Math.cos(ang) * rad, Z = Math.sin(ang) * rad;
+        add(X, Z, function () {
+          var b = proj(X, 0, Z), s = b[2], h = 0.14 + 0.34 * hashN(i + 20), w = 0.22 + 0.40 * hashN(i + 30), m;
+          c2.fillStyle = c2.strokeStyle = css(mix3(pal.ink, dark, e), 0.85);
+          if (i % 3) {
+            c2.beginPath(); c2.moveTo(b[0] - s * w, b[1]);
+            c2.quadraticCurveTo(b[0] - s * w * 0.7, b[1] - s * h * 1.3, b[0] - s * w * 0.1, b[1] - s * h);
+            c2.quadraticCurveTo(b[0] + s * w * 0.5, b[1] - s * h * 1.2, b[0] + s * w, b[1]);
+            c2.closePath(); c2.fill();
+          } else {
+            c2.lineWidth = s * 0.012; c2.lineCap = 'round';
+            for (m = -2; m <= 2; m++) {
+              c2.beginPath(); c2.moveTo(b[0] + m * s * 0.03, b[1]);
+              c2.quadraticCurveTo(b[0] + m * s * 0.06, b[1] - s * 0.12, b[0] + m * s * 0.11 + Math.sin(t * 1.5 + i) * s * 0.02, b[1] - s * (0.22 - Math.abs(m) * 0.03));
+              c2.stroke();
+            }
+          }
+        });
+      })(i);
+    }
+  }
+  function drawTilt(o) {
+    var dt = o.dt, t = o.t, k = o.k, pal = o.pal, e = o.e, fxCol = o.fxCol, i;
+    V.yaw += dt * Number($('spin').value) * (0.5 + 0.8 * SEC.energy);      // the whole place turns slowly under the duel
+    CAM.yaw = V.yaw;
+    V.swayT += dt * 0.16;
+    camSetup();
+    var c0 = proj(0, 0, 0);
+    UNIT = c0[2];
+    V.duel += dt * Number($('duelSpin').value) * (0.5 + 0.8 * SEC.energy);
+    var phi = -CAM.yaw + V.duel + 0.28 * Math.sin(V.phase * 0.045 + 1.3);     // the pair circles slowly, on top of the turning ground
+    var fwL = fighterWorld(L, phi), fwR = fighterWorld(R, phi);
+    var mid = mix3(mix3(pal.ink, pal.hor, 0.40), [0.01, 0.01, 0.015], e);
+    var glow = o.bright ? css(fxCol, 0.9) : null;
+
+    // one brushed circle on the ground around the duel
+    if (V.scene === 0 || V.scene >= 3) {
+      var n = 72, a, th, outer = [], inner = [];
+      for (i = 0; i <= n; i++) {
+        a = 0.5 + V.seed + (i / n) * 5.75;
+        th = V.scene === 0 ? 0.02 : 0.03 + 0.06 * Math.pow(Math.sin(i / n * 3.1416), 0.7);
+        outer.push(proj(Math.cos(a) * (2.0 + th), 0, Math.sin(a) * (2.0 + th)));
+        inner.push(proj(Math.cos(a) * (2.0 - th), 0, Math.sin(a) * (2.0 - th)));
+      }
+      c2.fillStyle = V.scene === 0 ? css(mid, 0.8) : (o.bright ? css(fxCol, 0.8) : css(pal.ink, 0.9));
+      c2.beginPath(); c2.moveTo(outer[0][0], outer[0][1]);
+      for (i = 1; i <= n; i++) c2.lineTo(outer[i][0], outer[i][1]);
+      for (i = n; i >= 0; i--) c2.lineTo(inner[i][0], inner[i][1]);
+      c2.closePath(); c2.fill();
+    }
+    // shockwaves spread along the ground
+    for (i = rings.length - 1; i >= 0; i--) {
+      var rg = rings[i]; rg.r += rg.vr * dt; rg.vr *= Math.exp(-dt * 2.5); rg.life -= dt * 2.4;
+      if (rg.life <= 0) { rings.splice(i, 1); continue; }
+      c2.strokeStyle = css(fxCol, 0.8 * rg.life); c2.lineWidth = rg.w * rg.life;
+      c2.beginPath(); c2.ellipse(c0[0], c0[1], rg.r * 1.4, rg.r * 1.4 * CAM.sp, 0, 0, 6.2832); c2.stroke();
+    }
+    // shadows first, so everything standing up is drawn over them
+    var tjL = tiltJoints(L, L.cur, k, t, fwL, false), tjR = tiltJoints(R, R.cur, k, t, fwR, false);
+    L.tj = tjL; R.tj = tjR; L.fw = fwL; R.fw = fwR;
+    var shade = o.bright ? css(fxCol) : '#060507';
+    drawTiltFighter(L, tiltJoints(L, L.cur, k, t, fwL, true), shade, 0.20, null, false, t, k);
+    drawTiltFighter(R, tiltJoints(R, R.cur, k, t, fwR, true), shade, 0.20, null, false, t, k);
+
+    if (SEC.build > 0.02) {
+      c2.globalCompositeOperation = 'lighter';
+      [fwL, fwR].forEach(function (fw) {
+        var q = proj(fw.x, 0.5, fw.z), ar = q[2] * (0.30 + 0.55 * SEC.build);
+        var g = c2.createRadialGradient(q[0], q[1], 0, q[0], q[1], ar);
+        g.addColorStop(0, css(fxCol, 0.42 * SEC.build * (0.75 + 0.25 * Math.sin(t * 18))));
+        g.addColorStop(1, css(fxCol, 0));
+        c2.fillStyle = g; c2.fillRect(q[0] - ar, q[1] - ar, ar * 2, ar * 2);
+        if (Math.random() < SEC.build * 0.8) sparks.push({ x: q[0] + (Math.random() - 0.5) * q[2] * 0.4, y: q[1] + q[2] * 0.3, vx: 0, vy: -q[2] * (0.8 + Math.random() * 1.2), life: 0.4, rise: true });
+      });
+      c2.globalCompositeOperation = 'source-over';
+    }
+
+    // scenery and fighters, farthest first
+    var items = [];
+    function put(X, Z, fn) { items.push({ z: proj(X, 0, Z)[3], fn: fn }); }
+    /* scenery: dropped when behind the camera, faded out when it would stand between the camera and the duel */
+    function add(X, Z, fn, clear) {
+      var xr = X * CAM.cy - Z * CAM.sy, zr = X * CAM.sy + Z * CAM.cy, q = proj(X, 0, Z), a = 1;
+      if (q[3] < 1.6) return;
+      if (zr < -0.7) a = Math.max(0, Math.min(1, (Math.abs(xr) - 1.6 - (clear || 0)) / 1.0));
+      if (a <= 0) return;
+      items.push({ z: q[3], fn: a >= 1 ? fn : function () { c2.globalAlpha = a; fn(); c2.globalAlpha = 1; } });
+    }
+    tiltProps(add, function (z, fn) { items.push({ z: z, fn: fn }); }, mid, pal, t, k, e);
+    [[L, tjL, fwL], [R, tjR, fwR]].forEach(function (u) {
+      put(u[2].x, u[2].z, function () {
+        var f = u[0];
+        if ($('fxGhost').checked && f.ghost && f.ghostLife > 0)
+          drawTiltFighter(f, tiltJoints(f, f.ghost, 0.3, t, u[2], false), o.bright ? css(fxCol) : css(pal.ink), 0.35 * f.ghostLife, null, false, t, 0.3);
+        drawTiltFighter(f, u[1], o.bodyCol, 1, glow, true, t, k);
+      });
+    });
+    items.sort(function (p, q) { return q.z - p.z; });
+    for (i = 0; i < items.length; i++) items[i].fn();
+
+    // slash and kick arcs, swung in each fighter's own plane
+    c2.lineCap = 'round';
+    for (i = arcs.length - 1; i >= 0; i--) {
+      var ar2 = arcs[i]; ar2.life -= dt * 5.5;
+      if (ar2.life <= 0) { arcs.splice(i, 1); continue; }
+      var f = ar2.f, og = ar2.kick ? f.tj.jm.pel : f.tj.jm.hF, fw = f.fw;
+      for (var pass = 0; pass < 2; pass++) {
+        c2.beginPath();
+        for (var n2 = 0; n2 <= 14; n2++) {
+          var aa = (ar2.a0 + (ar2.a1 - ar2.a0) * n2 / 14) * Math.PI / 180;
+          var mx = og[0] + Math.sin(aa) * ar2.len, my = og[1] + Math.cos(aa) * ar2.len;
+          var q2 = proj(fw.x + fw.ax * mx, -my, fw.z + fw.az * mx);
+          if (n2) c2.lineTo(q2[0], q2[1]); else c2.moveTo(q2[0], q2[1]);
+        }
+        c2.strokeStyle = pass ? 'rgba(255,255,255,' + (0.8 * ar2.life) + ')' : css(fxCol, 0.75 * ar2.life);
+        c2.lineWidth = UNIT * (pass ? 0.010 : 0.050) * ar2.life;
+        c2.stroke();
+      }
+    }
+  }
+
+  function drawPagoda(cx, base, w, h) {
+    var y = base, th = h * 0.165, k, tw, bw, bh, rh;
+    c2.fillRect(cx - w * 0.62, y - h * 0.035, w * 1.24, h * 0.035); y -= h * 0.035;
+    for (k = 0; k < 5; k++) {
+      tw = w * (1 - 0.15 * k); bw = tw * 0.60; bh = th * 0.60; rh = th * 0.40;
+      c2.fillRect(cx - bw / 2, y - bh, bw, bh + 1); y -= bh;
+      c2.beginPath();
+      c2.moveTo(cx - tw * 0.56, y - rh * 0.75);
+      c2.quadraticCurveTo(cx - tw * 0.40, y + rh * 0.10, cx - bw * 0.5, y);
+      c2.lineTo(cx + bw * 0.5, y);
+      c2.quadraticCurveTo(cx + tw * 0.40, y + rh * 0.10, cx + tw * 0.56, y - rh * 0.75);
+      c2.quadraticCurveTo(cx + tw * 0.30, y - rh * 0.55, cx + bw * 0.40, y - rh);
+      c2.lineTo(cx - bw * 0.40, y - rh);
+      c2.quadraticCurveTo(cx - tw * 0.30, y - rh * 0.55, cx - tw * 0.56, y - rh * 0.75);
+      c2.fill();
+      y -= rh;
+    }
+    c2.beginPath(); c2.moveTo(cx - w * 0.025, y); c2.lineTo(cx, y - h * 0.15); c2.lineTo(cx + w * 0.025, y); c2.fill();
+  }
+  function drawMid(scene, gy, t, k, pal, e) {
+    var mid = mix3(mix3(pal.ink, pal.hor, 0.40), [0.01, 0.01, 0.015], e), i, x;
+    c2.fillStyle = css(mid); c2.strokeStyle = css(mid);
+    if (scene === 0) {
+      drawPagoda(W / 2, gy, H * 0.24, H * 0.52);
+      c2.fillRect(0, gy - H * 0.035, W, H * 0.04);
+      for (i = 0; i < 2; i++) {
+        x = W * (i ? 0.86 : 0.14);
+        c2.fillRect(x - H * 0.006, gy - H * 0.16, H * 0.012, H * 0.16);
+        c2.fillRect(x - H * 0.022, gy - H * 0.20, H * 0.044, H * 0.045);
+        var g = c2.createRadialGradient(x, gy - H * 0.178, 0, x, gy - H * 0.178, H * 0.10);
+        g.addColorStop(0, css(pal.orb, (0.35 + 0.5 * k) * (1 - e))); g.addColorStop(1, css(pal.orb, 0));
+        c2.fillStyle = g; c2.fillRect(x - H * 0.1, gy - H * 0.28, H * 0.2, H * 0.2);
+        c2.fillStyle = css(mid);
+      }
+    } else if (scene === 1) {
+      var xs = [0.02, 0.07, 0.125, 0.19, 0.81, 0.875, 0.93, 0.985];
+      c2.lineCap = 'butt';
+      for (i = 0; i < xs.length; i++) {
+        x = xs[i] * W;
+        var sway = (Math.sin(t * 0.7 + i * 1.7) * 0.012 + k * 0.006 * (i % 2 ? 1 : -1)) * H;
+        var bwid = H * (0.008 + 0.006 * ((i * 7) % 3));
+        c2.lineWidth = bwid;
+        c2.beginPath(); c2.moveTo(x, gy); c2.quadraticCurveTo(x + sway * 0.3, gy * 0.5, x + sway, -10); c2.stroke();
+        for (var n = 1; n < 7; n++) {
+          var yy = gy * (1 - n / 7), xx = x + sway * Math.pow(n / 7, 2);
+          c2.fillRect(xx - bwid * 0.75, yy, bwid * 1.5, H * 0.004);
+          if (n % 2 === i % 2) {
+            var sd = i < 4 ? 1 : -1;
+            for (var q = 0; q < 3; q++) {
+              c2.beginPath();
+              c2.moveTo(xx, yy);
+              c2.quadraticCurveTo(xx + sd * H * 0.05, yy - H * 0.01 + q * H * 0.02, xx + sd * H * (0.09 + 0.01 * q), yy + H * (0.01 + 0.03 * q) + sway * 0.3);
+              c2.quadraticCurveTo(xx + sd * H * 0.04, yy + H * 0.012 + q * H * 0.02, xx, yy);
+              c2.fill();
+            }
+          }
+        }
+      }
+    } else if (scene === 2) {
+      var px = [0.07, 0.20, 0.80, 0.93];
+      for (i = 0; i < 4; i++) {
+        c2.fillRect(px[i] * W - H * 0.028, 0, H * 0.056, gy);
+        c2.fillRect(px[i] * W - H * 0.05, H * 0.085, H * 0.10, H * 0.022);
+        c2.fillRect(px[i] * W - H * 0.042, gy - H * 0.03, H * 0.084, H * 0.03);
+      }
+      c2.fillRect(0, 0, W, H * 0.09);
+    }
+  }
+
+  /* ---------- frame loop ---------- */
+  var last = performance.now(), idleClock = 0, t0 = last;
+  function frame(nowMs) {
+    var dt = Math.min(0.1, (nowMs - last) / 1000);
+    last = nowMs;
+    resize();
+    var t = (nowMs - t0) / 1000;
+    var active = audioActive() && ctx;
+    if (active) {
+      analyse(dt);
+    } else {
+      idleClock += dt;
+      SEC.state = 'full'; SEC.energy = 1; SEC.build = 0; SEC.drop = 0;
+      if (idleClock > 0.5) { idleClock = 0; V.period = 0.5; onBeat(0.6, true); }
+      V.low += (0.25 - V.low) * 0.05; V.mid += (0.1 - V.mid) * 0.05; V.high += (0.05 - V.high) * 0.05;
+    }
+    refreshChips();
+    if (V.followAt && nowMs >= V.followAt) {
+      V.followAt = 0;
+      if (V.fullLeft === 0 && SEC.state === 'full') {
+        var fw = V.followWho;
+        setMove(fw, pickOne(fw.school.atk, [fw.move])); slash(fw);
+        impact(0.5, false);
+        V.kick = Math.max(V.kick, 0.45);
+      }
+    }
+
+    var soft = $('soft').checked;
+    V.kick *= Math.exp(-dt * 7);
+    V.shakeX *= Math.exp(-dt * 14); V.shakeY *= Math.exp(-dt * 14);
+    V.phase += dt * (0.55 + 1.4 * V.low) * (0.45 + 0.55 * SEC.energy) * (1 + 1.6 * SEC.build);
+    V.eclipse += ((V.eclipseBeats > 0 ? 1 : 0) - V.eclipse) * (1 - Math.exp(-dt / 0.14));
+    var e = V.eclipse, k = soft ? V.kick * 0.6 : V.kick;
+    var jx = V.shakeX, jy = V.shakeY;
+    if ($('shake').checked && !soft && SEC.build > 0) {
+      jx += (Math.random() - 0.5) * 0.008 * SEC.build * SEC.build;
+      jy += (Math.random() - 0.5) * 0.008 * SEC.build * SEC.build;
+    }
+    var pal = PALS[V.pal];
+    if (V.scene === 3) pal = { top: [0.90, 0.87, 0.79], hor: [0.955, 0.93, 0.87], orb: pal.acc, ink: [0.09, 0.085, 0.095] };
+    else if (V.scene === 4) pal = { top: [0.93, 0.925, 0.91], hor: [0.95, 0.948, 0.94], orb: [0.76, 0.11, 0.09], ink: [0.07, 0.07, 0.08] };
+    var fullOn = V.fullLeft > 0;
+    var tilt = $('fxTilt').checked;
+    V.zoomT += dt * 0.22;
+    var zEff = (Number($('zoom').value) / 100) * ($('zoomAuto').checked ? Math.exp(0.38 * Math.sin(V.zoomT)) : 1);
+    CAM.dist = 4.2 / zEff;                              // overhead view: the camera itself moves in and out
+    var beatAge = nowMs / 1000 - V.lastBeatPerf;
+    V.gold *= Math.exp(-dt * 1.5);
+    var brush = $('fxBrush').checked ? 1 : 0;
+    var flashAmt = ($('flash').value / 100) * (soft ? 0.15 : 1) * (V.kick * V.kick * 0.30 + SEC.drop * SEC.drop * 0.45);
+
+    /* silhouettes */
+    var S = 0.30 * H, gy = 0.84 * H, cx = W / 2, i;
+    var reach = (WEAPON[L.school.weapon].reach + WEAPON[R.school.weapon].reach) / 2 * 0.85 + 0.16;
+    var sepT = SEC.state === 'full' ? reach : reach + 0.22 - 0.14 * SEC.build;
+    V.sep += (sepT - V.sep) * (1 - Math.exp(-dt / 0.25));
+    L.x = cx - V.sep * S; R.x = cx + V.sep * S;
+    [L, R].forEach(function (f) {
+      // a spring instead of a glide: each move snaps in, overshoots a little, and settles
+      var steps = Math.max(1, Math.ceil(dt * 120)), hstep = dt / steps, q, st;
+      for (st = 0; st < steps; st++) {
+        for (q = 0; q < f.cur.length; q++) {
+          f.vel[q] += ((f.tgt[q] - f.cur[q]) * 520 - f.vel[q] * 26) * hstep;
+          f.cur[q] += f.vel[q] * hstep;
+        }
+      }
+      f.yaw += (f.yawT - f.yaw) * (1 - Math.exp(-dt * 10));
+      f.ghostLife = Math.max(0, f.ghostLife - dt * 4.5);
+    });
+
+    c2.setTransform(1, 0, 0, 1, 0, 0);
+    c2.clearRect(0, 0, W, H);
+    if (fullOn) { rings.length = arcs.length = splats.length = sparks.length = 0; } else {
+    c2.translate(-jx * H, jy * H);
+    var bright = e > 0.5;
+    var bodyCol = bright ? css(mix3(pal.orb, [1, 1, 1], 0.5)) : '#060507';
+    var fxCol = pal.orb;
+    if (tilt) {
+      drawTilt({ dt: dt, t: t, k: k, pal: pal, e: e, bright: bright, bodyCol: bodyCol, fxCol: fxCol });
+    } else {
+    UNIT = S;
+    drawMid(V.scene, gy, t, k, pal, e);
+
+    // charge aura while the track builds
+    if (SEC.build > 0.02) {
+      c2.globalCompositeOperation = 'lighter';
+      [L, R].forEach(function (f) {
+        var ar = S * (0.30 + 0.55 * SEC.build), ay = gy - S * 0.48;
+        var g = c2.createRadialGradient(f.x, ay, 0, f.x, ay, ar);
+        g.addColorStop(0, css(fxCol, 0.42 * SEC.build * (0.75 + 0.25 * Math.sin(t * 18))));
+        g.addColorStop(1, css(fxCol, 0));
+        c2.fillStyle = g; c2.fillRect(f.x - ar, ay - ar, ar * 2, ar * 2);
+        if (Math.random() < SEC.build * 0.8) sparks.push({ x: f.x + (Math.random() - 0.5) * S * 0.4, y: gy - Math.random() * S * 0.2, vx: 0, vy: -S * (0.8 + Math.random() * 1.2), life: 0.4, rise: true });
+      });
+      c2.globalCompositeOperation = 'source-over';
+    }
+
+    // ground: brush strokes on the paper scene, a solid bank elsewhere
+    c2.fillStyle = '#050406';
+    if (V.scene === 3) {
+      var strokes = [[0.05, 0.95, 0.000, 0.034, 0.95], [0.14, 0.70, 0.026, 0.018, 0.70], [0.42, 0.99, 0.040, 0.013, 0.50], [0.01, 0.40, 0.052, 0.010, 0.40]];
+      for (i = 0; i < strokes.length; i++) {
+        var sk0 = strokes[i], u, taper;
+        c2.globalAlpha = sk0[4];
+        c2.beginPath();
+        for (u = 0; u <= 1.001; u += 1 / 28) c2[u ? 'lineTo' : 'moveTo']((sk0[0] + (sk0[1] - sk0[0]) * u) * W, gy + sk0[2] * H - Math.sin(u * 17 + V.seed + i) * H * 0.004);
+        for (u = 1; u >= -0.001; u -= 1 / 28) {
+          taper = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.5);
+          c2.lineTo((sk0[0] + (sk0[1] - sk0[0]) * u) * W, gy + sk0[2] * H + sk0[3] * H * taper * (0.7 + 0.3 * Math.sin(u * 11 + V.seed * 2 + i)));
+        }
+        c2.closePath(); c2.fill();
+      }
+      c2.globalAlpha = 1;
+    } else if (V.scene === 4) {
+      // one broad sweep of dark ink: thin dry tail on the left, swelling into a bank under the fighters
+      c2.beginPath();
+      c2.moveTo(0.02 * W, gy + 0.115 * H);
+      c2.quadraticCurveTo(0.10 * W, gy + 0.012 * H, 0.20 * W, gy);
+      for (i = 0; i <= 20; i++) c2.lineTo((0.20 + 0.68 * i / 20) * W, gy + Math.sin(i * 1.7 + V.seed) * H * 0.003);
+      c2.quadraticCurveTo(0.96 * W, gy + 0.012 * H, 1.03 * W, gy + 0.07 * H);
+      c2.lineTo(1.03 * W, H + 20); c2.lineTo(0.30 * W, H + 20);
+      c2.quadraticCurveTo(0.16 * W, gy + 0.17 * H, 0.02 * W, gy + 0.115 * H);
+      c2.fill();
+      c2.strokeStyle = '#050406'; c2.lineCap = 'round';
+      for (i = 0; i < 6; i++) {
+        c2.globalAlpha = 0.75 - i * 0.09; c2.lineWidth = H * (0.005 - i * 0.0005);
+        c2.beginPath();
+        c2.moveTo((0.00 + 0.012 * i) * W - H * 0.06, gy + (0.105 + 0.014 * i) * H);
+        c2.quadraticCurveTo(0.14 * W, gy + (0.05 + 0.02 * i) * H, 0.34 * W, gy + (0.03 + 0.022 * i) * H);
+        c2.stroke();
+      }
+      c2.globalAlpha = 1;
+    } else {
+      c2.beginPath(); c2.moveTo(-20, gy + 2);
+      for (i = 0; i <= 24; i++) c2.lineTo(i / 24 * W, gy + Math.sin(i * 1.9 + V.seed) * H * 0.004);
+      c2.lineTo(W + 20, H + 20); c2.lineTo(-20, H + 20); c2.closePath(); c2.fill();
+    }
+
+    // afterimages, then the fighters
+    if ($('fxGhost').checked) {
+      [L, R].forEach(function (f) {
+        if (f.ghost && f.ghostLife > 0) drawFighter(f, f.ghost, f.ghostX, gy, S, 0.3, t, bright ? css(fxCol) : css(pal.ink), 0.35 * f.ghostLife, null, false);
+      });
+    }
+    L.j = drawFighter(L, L.cur, L.x, gy, S, k, t, bodyCol, 1, bright ? css(fxCol, 0.9) : null, true);
+    R.j = drawFighter(R, R.cur, R.x, gy, S, k, t, bodyCol, 1, bright ? css(fxCol, 0.9) : null, true);
+
+    // slash and kick arcs
+    c2.lineCap = 'round';
+    for (i = arcs.length - 1; i >= 0; i--) {
+      var ar2 = arcs[i]; ar2.life -= dt * 5.5;
+      if (ar2.life <= 0) { arcs.splice(i, 1); continue; }
+      var f = ar2.f, o = ar2.kick ? f.j.pel : f.j.hF, ox = f.x + f.dir * o[0] * S, oy = gy + o[1] * S, rad = ar2.len * S;
+      for (var pass = 0; pass < 2; pass++) {
+        c2.beginPath();
+        for (var n2 = 0; n2 <= 14; n2++) {
+          var aa = (ar2.a0 + (ar2.a1 - ar2.a0) * n2 / 14) * Math.PI / 180;
+          var ax = ox + f.dir * Math.sin(aa) * rad, ay2 = oy + Math.cos(aa) * rad;
+          if (n2) c2.lineTo(ax, ay2); else c2.moveTo(ax, ay2);
+        }
+        c2.strokeStyle = pass ? 'rgba(255,255,255,' + (0.8 * ar2.life) + ')' : css(fxCol, 0.75 * ar2.life);
+        c2.lineWidth = S * (pass ? 0.010 : 0.050) * ar2.life;
+        c2.stroke();
+      }
+    }
+    // shockwave rings
+    for (i = rings.length - 1; i >= 0; i--) {
+      var rg = rings[i]; rg.r += rg.vr * dt; rg.vr *= Math.exp(-dt * 2.5); rg.life -= dt * 2.4;
+      if (rg.life <= 0) { rings.splice(i, 1); continue; }
+      c2.strokeStyle = css(fxCol, 0.8 * rg.life); c2.lineWidth = rg.w * rg.life;
+      c2.beginPath(); c2.arc(rg.x, rg.y, rg.r, 0, 6.2832); c2.stroke();
+    }
+    }
+    // ink splashes
+    for (i = splats.length - 1; i >= 0; i--) {
+      var sp = splats[i]; sp.life -= dt * 2.2;
+      if (sp.life <= 0) { splats.splice(i, 1); continue; }
+      var grow = 1 + (1 - sp.life) * 0.5;
+      c2.fillStyle = c2.strokeStyle = bright ? css(fxCol, Math.min(1, sp.life * 1.6)) : 'rgba(6,5,7,' + Math.min(0.9, sp.life * 1.6) + ')';
+      for (var b2 = 0; b2 < sp.blobs.length; b2++) {
+        var bl = sp.blobs[b2], bx = sp.x + Math.cos(bl.a) * bl.d * grow, by = sp.y + Math.sin(bl.a) * bl.d * grow;
+        c2.beginPath(); c2.arc(bx, by, bl.r, 0, 6.2832); c2.fill();
+        c2.lineWidth = bl.r * 0.7;
+        c2.beginPath(); c2.moveTo(bx, by); c2.lineTo(bx + Math.cos(bl.a) * bl.len * grow, by + Math.sin(bl.a) * bl.len * grow); c2.stroke();
+      }
+    }
+    // sparks
+    for (i = sparks.length - 1; i >= 0; i--) {
+      var sk = sparks[i]; sk.life -= dt;
+      if (sk.life <= 0) { sparks.splice(i, 1); continue; }
+      if (!sk.rise) sk.vy += UNIT * 6 * dt;
+      sk.x += sk.vx * dt; sk.y += sk.vy * dt;
+      c2.strokeStyle = css(mix3(fxCol, [1, 1, 1], 0.4), Math.min(1, sk.life * 4)); c2.lineWidth = UNIT * 0.006;
+      c2.beginPath(); c2.moveTo(sk.x, sk.y); c2.lineTo(sk.x - sk.vx * 0.03, sk.y - sk.vy * 0.03); c2.stroke();
+    }
+    // drifting leaves
+    if ($('fxLeaf').checked) {
+      c2.fillStyle = bright ? css(fxCol, 0.7) : css(pal.ink, 0.85);
+      for (i = 0; i < leaves.length; i++) {
+        var lf = leaves[i];
+        lf.x += (lf.vx * dt * (0.6 + 0.8 * SEC.energy)) + lf.px * dt / W * 60; lf.y += lf.vy * dt + lf.py * dt / H * 60;
+        lf.px *= Math.exp(-dt * 3); lf.py *= Math.exp(-dt * 3); lf.r += lf.vr * dt;
+        if (lf.x < -0.05) lf.x = 1.05; if (lf.x > 1.06) lf.x = -0.04;
+        if (lf.y > 0.82) { lf.y = -0.05; lf.x = Math.random(); } if (lf.y < -0.08) lf.y = 0.8;
+        c2.save(); c2.translate(lf.x * W, lf.y * H); c2.rotate(lf.r);
+        c2.beginPath(); c2.ellipse(0, 0, lf.s * H * 1.6, lf.s * H * 0.5, 0, 0, 6.2832); c2.fill();
+        c2.restore();
+      }
+    }
+    }
+
+    /* sky, with the silhouette layer brushed on top */
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.s.f);
+    gl.viewport(0, 0, W, H);
+    gl.uniform2f(U.uRes, W, H);
+    gl.uniform1f(U.uTime, t);
+    gl.uniform1f(U.uKick, k);
+    gl.uniform1f(U.uLow, V.low);
+    gl.uniform1f(U.uMid, V.mid);
+    gl.uniform1f(U.uBeat, V.beat);
+    gl.uniform1f(U.uSeed, V.seed);
+    gl.uniform1f(U.uPhase, V.phase);
+    gl.uniform1f(U.uPunch, 0);
+    gl.uniform1f(U.uEnergy, SEC.energy);
+    gl.uniform1f(U.uBuild, SEC.build);
+    gl.uniform1f(U.uDrop, soft ? SEC.drop * 0.4 : SEC.drop);
+    gl.uniform1f(U.uEclipse, e);
+    gl.uniform2f(U.uShake, jx, jy);
+    gl.uniform3f(U.uTop, pal.top[0], pal.top[1], pal.top[2]);
+    gl.uniform3f(U.uHor, pal.hor[0], pal.hor[1], pal.hor[2]);
+    gl.uniform3f(U.uOrb, pal.orb[0], pal.orb[1], pal.orb[2]);
+    gl.uniform3f(U.uInk, pal.ink[0], pal.ink[1], pal.ink[2]);
+    gl.uniform1i(U.uScene, V.scene);
+    gl.uniform1f(U.uFull, fullOn ? 1 : 0);
+    gl.uniform1i(U.uFullMode, V.fullMode);
+    gl.uniform1f(U.uScan, Math.min(1.3, beatAge / Math.max(0.2, V.period)));
+    gl.uniform1f(U.uHigh, V.high);
+    gl.uniform1f(U.uStrobe, fullOn && V.fullMode === 0 && beatAge < 0.045 ? (soft ? 0.12 : 1) * Math.min(1, V.kick * 1.4) : 0);
+    var cA = mix3(pal.orb, [1, 1, 1], 0.15);
+    gl.uniform3f(U.uColA, cA[0], cA[1], cA[2]);
+    gl.uniform3f(U.uColB, 0.95, 0.95, 0.95);
+    gl.uniform1f(U.uInkAmt, brush);
+    gl.uniform1f(U.uInkSeed, V.beat * 7.31);
+    gl.uniform1f(U.uGold, V.scene === 3 ? V.gold * (1 - e) : 0);
+    gl.uniform1f(U.uGoldId, V.goldId);
+    gl.uniform1f(U.uFlash, 0);
+    gl.uniform1f(U.uTilt, tilt ? 1 : 0);
+    gl.uniform1f(U.uPitch, CAM.pitch);
+    gl.uniform1f(U.uYaw, CAM.yaw);
+    gl.uniform1f(U.uFn, 0.5 / Math.tan(CAM.fov / 2));
+    gl.uniform3f(U.uCam, CAM.c[0], CAM.c[1], CAM.c[2]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, fgTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fg);
+    gl.uniform1i(U.uFg, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // screen effects: colour fringing, trails and camera punch, then the flash on the way to the screen
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.a.f);
+    gl.useProgram(FX.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.s.t); gl.uniform1i(FX.u.uSrc, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.b.t); gl.uniform1i(FX.u.uPrev, 1);
+    gl.uniform2f(FX.u.uRes, W, H);
+    gl.uniform1f(FX.u.uCA, $('fxCA').checked ? (0.003 + 0.016 * V.kick + 0.03 * SEC.drop + 0.006 * SEC.build) * (soft ? 0.4 : 1) : 0);
+    gl.uniform1f(FX.u.uTrail, $('fxTrail').checked && !(fullOn && V.fullMode === 0) ? Math.pow(0.50 + 0.25 * SEC.build, dt * 60) : 0);
+    var punchZ = $('fxPunch').checked ? 0.05 * V.kick * (soft ? 0.4 : 1) : 0;
+    // side view has no camera to move, so zooming in there enlarges the finished picture instead
+    gl.uniform1f(FX.u.uZoom, tilt || fullOn ? punchZ : 1 - (1 - punchZ) / Math.max(1, zEff));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(OUT.p);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.a.t); gl.uniform1i(OUT.u.uSrc, 0);
+    gl.uniform2f(OUT.u.uRes, W, H);
+    gl.uniform1f(OUT.u.uFlash, Math.min(0.9, flashAmt));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    var swap = T.a; T.a = T.b; T.b = swap;
+    stage.style.filter = nowMs < V.invertUntil ? 'invert(1)' : '';
+
+    drawMeter();
+    if (mode === 'file' && !seeking) {
+      var d = audioEl.duration || 0;
+      $('seek').value = d ? Math.round(audioEl.currentTime / d * 1000) : 0;
+      $('time').textContent = fmt(audioEl.currentTime) + ' / ' + fmt(d);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- controls ---------- */
+  var seeking = false;
+  $('sysBtn').addEventListener('click', captureSystem);
+  $('micBtn').addEventListener('click', function () {
+    if (liveKind === 'mic') { stopLive(); $('dev').hidden = true; setStatus('已停止。現在是預覽畫面。'); } else captureInput('');
+  });
+  $('dev').addEventListener('change', function () { captureInput(this.value); });
+  $('demoBtn').addEventListener('click', function () {
+    if (mode === 'demo') { stopDemo(); setStatus('已停止。現在是預覽畫面。'); refreshPlayBtn(); } else startDemo();
+  });
+  $('file').addEventListener('change', function (e) { loadFile(e.target.files[0]); e.target.value = ''; });
+  $('playBtn').addEventListener('click', togglePlay);
+  $('vol').addEventListener('input', function () { if (volNode) volNode.gain.value = this.value / 100; });
+  $('seek').addEventListener('input', function () {
+    seeking = true;
+    if (audioEl.duration) audioEl.currentTime = this.value / 1000 * audioEl.duration;
+  });
+  $('seek').addEventListener('change', function () {
+    seeking = false;
+    fluxHist.fill(0); prevLow = 0; peakFlux = 0; lastBeatAudio = -10; lastAnyBeat = -10; lastWasGhost = false;
+    SEC.state = 'full'; SEC.build = 0; SEC.quietT = 0;
+  });
+
+  Array.prototype.slice.call(document.querySelectorAll('.scene-btn')).forEach(function (b) {
+    b.addEventListener('click', function () { setScene(Number(b.dataset.scene), true); });
+  });
+  function refreshTicks() { pills.forEach(function (el) { el.classList.toggle('off', !$('bg' + el.dataset.pill).checked); }); }
+  bgBoxes.forEach(function (b) {
+    b.addEventListener('change', function () { refreshTicks(); if (!b.checked && Number(b.dataset.bg) === V.scene) nextScene(); });
+  });
+  schoolBoxes.forEach(function (b) {
+    b.addEventListener('change', function () {
+      var ok = schoolPool();
+      if (ok.indexOf(L.school) < 0) newSchool(L, R);
+      if (ok.indexOf(R.school) < 0) newSchool(R, L);
+    });
+  });
+
+  function toggleFullscreen() {
+    var el = document.documentElement;
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (el.requestFullscreen) { var p = el.requestFullscreen(); if (p && p.catch) p.catch(function () {}); }
+    } catch (err) { /* the host frame may refuse fullscreen */ }
+  }
+  $('fsBtn').addEventListener('click', toggleFullscreen);
+  $('fullBtn').addEventListener('click', function () { startFull(true); });
+  function toggleUi(force) { document.body.classList.toggle('hide-ui', force); }
+  $('hideBtn').addEventListener('click', function (e) { e.stopPropagation(); toggleUi(true); });
+  stage.addEventListener('click', function () { toggleUi(false); });
+
+  document.addEventListener('keydown', function (e) {
+    var tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'select') return;
+    if (e.code === 'Space') { e.preventDefault(); if (mode === 'file') togglePlay(); else if (mode !== 'live') $('demoBtn').click(); }
+    else if (e.key >= '1' && e.key <= '5') setScene([4, 3, 0, 1, 2][Number(e.key) - 1], true);
+    else if (e.key === 'g' || e.key === 'G') startFull(true);
+    else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+    else if (e.key === 'h' || e.key === 'H') toggleUi();
+  });
+
+  var dragDepth = 0;
+  window.addEventListener('dragenter', function (e) { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+  window.addEventListener('dragleave', function () { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) {
+    e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+    if (e.dataTransfer && e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+  });
+
+  refreshTicks();
+  setScene(4, false);
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

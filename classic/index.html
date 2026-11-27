@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>節拍視覺機</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* layout: full-bleed WebGL stage, beat readout top-left, control deck docked at the bottom */
+  --bg: #07060a;
+  --panel: rgba(17, 13, 20, 0.80);
+  --line: rgba(255, 232, 214, 0.16);
+  --ink: #f4ece5;
+  --mute: #a99c93;
+  --ember: #ff6a1f;
+  --violet: #a57bff;
+  --font-display: 'Unbounded', 'Noto Sans TC', system-ui, sans-serif;
+  --font-body: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+.readout {
+  position: absolute; top: 16px; left: 16px; right: 16px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px;
+  pointer-events: none;
+}
+.brand { display: flex; flex-direction: column; gap: 2px; }
+.brand h1 { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 15px; letter-spacing: 0.08em; }
+.brand p { margin: 0; color: var(--mute); font-size: 12px; text-wrap: balance; }
+.bpm { display: flex; align-items: center; gap: 14px; }
+.bpm-num {
+  font-family: var(--font-display); font-weight: 700; font-size: 40px; line-height: 1;
+  font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right;
+  transition: color 0.12s;
+}
+.bpm-num.hit { color: var(--ember); }
+.bpm-side { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.bpm-label { font-size: 11px; letter-spacing: 0.14em; color: var(--mute); }
+.dots { display: flex; gap: 6px; }
+.dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line); background: transparent; }
+.dots i.on { background: var(--ember); border-color: var(--ember); box-shadow: 0 0 12px var(--ember); }
+.chips { display: flex; gap: 6px; }
+.chip {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--mute); background: rgba(7, 6, 10, 0.55); white-space: nowrap;
+}
+.chip[data-s="break"] { color: #9fc4ff; border-color: #5d86c9; }
+.chip[data-s="build"] { color: #ffd27a; border-color: #c99a3a; }
+.chip[data-s="drop"] { color: #1a0b02; background: var(--ember); border-color: var(--ember); font-weight: 700; }
+
+.deck {
+  position: absolute; left: 16px; right: 16px; bottom: 16px;
+  max-height: calc(100% - 110px); overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex; flex-direction: column; gap: 12px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: opacity 0.25s, transform 0.25s;
+}
+body.hide-ui .deck, body.hide-ui .readout { opacity: 0; pointer-events: none; transform: translateY(8px); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.row.source { justify-content: space-between; }
+.group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.group-label { font-size: 11px; letter-spacing: 0.1em; color: var(--mute); }
+
+button, .filebtn, select {
+  font: inherit; color: var(--ink);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 12px;
+  cursor: pointer;
+  min-height: 38px;
+}
+select option { background: #17131c; color: var(--ink); }
+button:hover, .filebtn:hover, select:hover { background: rgba(255, 255, 255, 0.12); }
+button:focus-visible, .filebtn:focus-within, select:focus-visible, input:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+button.primary { background: var(--ember); border-color: var(--ember); color: #1a0b02; font-weight: 700; }
+button.primary:hover { background: #ff8440; }
+button[aria-pressed="true"] { background: rgba(165, 123, 255, 0.28); border-color: var(--violet); }
+button:disabled { opacity: 0.4; cursor: default; }
+.filebtn { display: inline-flex; align-items: center; position: relative; overflow: hidden; }
+.filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.scene {
+  display: inline-flex; align-items: center; gap: 2px;
+  border: 1px solid var(--line); border-radius: 9px; padding-left: 9px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.scene .scene-btn { border: 0; background: transparent; min-height: 36px; padding: 8px 11px 8px 7px; }
+.scene .scene-btn:hover { background: transparent; text-decoration: underline; }
+.scene.off { background: transparent; }
+.scene.off .scene-btn { color: var(--mute); }
+.scene.current { background: rgba(165, 123, 255, 0.28); border-color: var(--violet); }
+.group-toggle { min-height: 36px; padding: 6px 10px; font-size: 12px; letter-spacing: 0.08em; color: var(--mute); background: transparent; }
+#dev { max-width: 220px; }
+
+.status { color: var(--mute); font-size: 12px; min-width: 0; overflow-wrap: anywhere; flex: 1 1 180px; }
+.status b { color: var(--ink); font-weight: 500; }
+.seek { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; min-width: 0; }
+.seek input { flex: 1; min-width: 0; }
+.time { font-variant-numeric: tabular-nums; color: var(--mute); font-size: 12px; white-space: nowrap; }
+label.ctl { display: flex; align-items: center; gap: 8px; color: var(--mute); font-size: 12px; }
+label.ctl input[type="range"] { width: 110px; }
+input[type="range"] { accent-color: var(--ember); }
+input[type="checkbox"] { accent-color: var(--violet); width: 16px; height: 16px; }
+.meter { display: flex; align-items: center; gap: 10px; }
+.meter canvas { width: 200px; height: 40px; border: 1px solid var(--line); border-radius: 8px; background: rgba(0, 0, 0, 0.35); }
+.meter span { font-size: 11px; color: var(--mute); max-width: 16ch; }
+.note { margin: 0; color: var(--mute); font-size: 11px; }
+.drop {
+  position: absolute; inset: 12px; border: 2px dashed var(--violet); border-radius: 18px;
+  display: none; align-items: center; justify-content: center;
+  font-family: var(--font-display); font-size: 18px; background: rgba(7, 6, 10, 0.7);
+}
+body.dragging .drop { display: flex; }
+.fatal { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+
+@media (max-width: 560px) {
+  .bpm-num { font-size: 30px; }
+  .meter span { display: none; }
+  .meter canvas { width: 140px; }
+  label.ctl input[type="range"] { width: 90px; }
+  .deck { padding: 12px; gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .deck { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="跟著節拍變化的視覺畫面"></canvas>
+
+<div class="readout">
+  <div class="brand">
+    <h1>節拍視覺機</h1>
+    <p id="tagline">自動抓 kick 和段落，讓畫面跟著音樂走。</p>
+  </div>
+  <div class="bpm">
+    <div class="bpm-side">
+      <span class="bpm-label">BPM</span>
+      <div class="dots" id="dots"><i></i><i></i><i></i><i></i></div>
+      <div class="chips"><span class="chip" id="sec" data-s="full">預覽</span><span class="chip" id="styleChip">全部</span></div>
+    </div>
+    <div class="bpm-num" id="bpm">--</div>
+  </div>
+</div>
+
+<div class="deck" id="deck">
+  <div class="row source">
+    <div class="group">
+      <button class="primary" id="sysBtn" type="button">跟著電腦聲音</button>
+      <button id="micBtn" type="button">音訊輸入裝置</button>
+      <select id="dev" aria-label="選擇音訊輸入裝置" hidden></select>
+      <button id="demoBtn" type="button">播放示範節拍</button>
+      <label class="filebtn">載入音檔<input id="file" type="file" accept="audio/*,video/mp4"></label>
+      <button id="playBtn" type="button" disabled>播放</button>
+      <button id="fsBtn" type="button">全螢幕</button>
+      <button id="hideBtn" type="button">隱藏面板</button>
+    </div>
+    <div class="status" id="status">尚未播放，現在是預覽畫面。</div>
+  </div>
+
+  <div class="row">
+    <div class="seek">
+      <input id="seek" type="range" min="0" max="1000" value="0" disabled aria-label="播放位置">
+      <span class="time" id="time">0:00 / 0:00</span>
+    </div>
+    <label class="ctl">音量<input id="vol" type="range" min="0" max="100" value="80"></label>
+    <div class="meter">
+      <canvas id="meter" width="400" height="80" aria-label="低頻能量與偵測門檻"></canvas>
+      <span>低頻瞬間變化，橫線是門檻</span>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="group" role="group" aria-label="硬派場景">
+      <button class="group-toggle" type="button" data-group="hard" title="全選或全不選">硬派</button>
+      <span class="scene" data-pill="4"><input type="checkbox" id="on4" data-on="4" checked aria-label="輪播包含頻閃"><button class="scene-btn" type="button" data-scene="4">頻閃</button></span>
+      <span class="scene" data-pill="5"><input type="checkbox" id="on5" data-on="5" checked aria-label="輪播包含雷射"><button class="scene-btn" type="button" data-scene="5">雷射</button></span>
+      <span class="scene" data-pill="6"><input type="checkbox" id="on6" data-on="6" checked aria-label="輪播包含燈條"><button class="scene-btn" type="button" data-scene="6">燈條</button></span>
+      <span class="scene" data-pill="1"><input type="checkbox" id="on1" data-on="1" checked aria-label="輪播包含隧道"><button class="scene-btn" type="button" data-scene="1">隧道</button></span>
+      <span class="scene" data-pill="3"><input type="checkbox" id="on3" data-on="3" checked aria-label="輪播包含光柱"><button class="scene-btn" type="button" data-scene="3">光柱</button></span>
+    </div>
+    <div class="group" role="group" aria-label="電影感場景">
+      <button class="group-toggle" type="button" data-group="cine" title="全選或全不選">電影感</button>
+      <span class="scene" data-pill="7"><input type="checkbox" id="on7" data-on="7" checked aria-label="輪播包含日蝕"><button class="scene-btn" type="button" data-scene="7">日蝕</button></span>
+      <span class="scene" data-pill="8"><input type="checkbox" id="on8" data-on="8" checked aria-label="輪播包含液態"><button class="scene-btn" type="button" data-scene="8">液態</button></span>
+      <span class="scene" data-pill="0"><input type="checkbox" id="on0" data-on="0" checked aria-label="輪播包含山"><button class="scene-btn" type="button" data-scene="0">山</button></span>
+      <span class="scene" data-pill="2"><input type="checkbox" id="on2" data-on="2" checked aria-label="輪播包含熔岩"><button class="scene-btn" type="button" data-scene="2">熔岩</button></span>
+    </div>
+  </div>
+
+  <div class="row">
+    <label class="ctl">自動切換
+      <select id="mix">
+        <option value="bpm" selected>依 BPM 分組</option>
+        <option value="all">不分組，全部輪流</option>
+      </select>
+    </label>
+    <label class="ctl">間隔
+      <select id="cut">
+        <option value="0">不自動換</option>
+        <option value="8">每 8 拍</option>
+        <option value="16" selected>每 16 拍</option>
+        <option value="32">每 32 拍</option>
+      </select>
+    </label>
+    <label class="ctl">靈敏度<input id="sens" type="range" min="0" max="100" value="55"></label>
+    <label class="ctl">閃光強度<input id="flash" type="range" min="0" max="100" value="45"></label>
+    <label class="ctl"><input id="sections" type="checkbox" checked>段落偵測</label>
+    <label class="ctl"><input id="ca" type="checkbox" checked>色散</label>
+    <label class="ctl"><input id="trail" type="checkbox" checked>殘影</label>
+    <label class="ctl"><input id="punch" type="checkbox" checked>鏡頭衝擊</label>
+    <label class="ctl"><input id="shake" type="checkbox" checked>震動</label>
+    <label class="ctl"><input id="soft" type="checkbox">柔和模式</label>
+  </div>
+  <p class="note">打勾的場景才會輪到，點場景名字可以馬上切過去；點「硬派」「電影感」可以整組全選或全不選。<span id="liveNote">「跟著電腦聲音」請用電腦版 Chrome 或 Edge：在分享視窗選整個螢幕或正在播音樂的分頁，並打開分享音訊的開關。</span>畫面會快速閃爍，「頻閃」場景尤其強，對閃光敏感請開柔和模式。快捷鍵：空白鍵播放、1 到 9 換場景、F 全螢幕、H 隱藏面板。</p>
+</div>
+
+<div class="drop">放開就載入音檔</div>
+<div class="fatal" id="fatal">這個瀏覽器不支援 WebGL，畫面無法顯示。請改用 Chrome、Edge 或 Safari 的新版本。</div>
+
+<script id="frag" type="x-shader/x-fragment">
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 uRes;
+uniform float uTime, uKick, uLow, uMid, uHigh, uBeat, uSeed, uPhase, uScan, uPunch;
+uniform float uEnergy, uBuild, uDrop, uStrobe;
+uniform vec2 uShake;
+uniform vec3 uColA, uColB;
+uniform int uScene;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 4; i++) { s += a * noise(p); p = p * 2.03 + vec2(17.1, 9.2); a *= 0.5; }
+  return s;
+}
+float fbm3(vec2 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 3; i++) { s += a * noise(p); p = p * 2.03 + vec2(17.1, 9.2); a *= 0.5; }
+  return s;
+}
+float stars(vec2 uv) {
+  vec2 g = floor(uv * 110.0);
+  float h = hash(g + 3.1);
+  float tw = 0.5 + 0.5 * sin(uTime * 2.5 + h * 90.0);
+  return step(0.992, h) * (0.25 + 0.5 * tw + 1.6 * uHigh);
+}
+
+/* 0: a peak drawn by glowing contour lines; a band of light climbs it once per beat */
+float terr(vec2 p) {
+  float m = exp(-dot(p, p) * 0.22);
+  return m * (0.5 + 2.1 * fbm3(p * 0.85 + uSeed)) + 0.22 * noise(p * 0.6 + uSeed * 1.7);
+}
+vec3 sceneTerrain(vec2 uv) {
+  float ang = uPhase * 0.12 + uSeed;
+  vec3 ro = vec3(sin(ang) * 6.5, 1.75 + 0.25 * sin(uPhase * 0.07), cos(ang) * 6.5);
+  vec3 ta = vec3(0.0, 0.85, 0.0);
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.5 * ww);
+  float t = 1.0, hit = -1.0;
+  for (int i = 0; i < 64; i++) {
+    vec3 p = ro + rd * t;
+    float dh = p.y - terr(p.xz);
+    if (dh < 0.004 * t) { hit = t; break; }
+    t += max(dh * 0.45, 0.02);
+    if (t > 16.0) break;
+  }
+  vec3 col = uColB * 0.035 * (1.0 - uv.y) + vec3(stars(uv)) * 0.6;
+  if (hit > 0.0) {
+    vec3 p = ro + rd * hit;
+    float h = terr(p.xz);
+    vec2 e = vec2(0.04, 0.0);
+    vec3 n = normalize(vec3(terr(p.xz - e.xy) - terr(p.xz + e.xy), 2.0 * e.x, terr(p.xz - e.yx) - terr(p.xz + e.yx)));
+    float dif = clamp(dot(n, normalize(vec3(0.4, 0.8, 0.3))), 0.0, 1.0);
+    vec3 base = vec3(0.020, 0.017, 0.026) * (0.35 + dif);
+    float c = abs(fract(h * 8.0) - 0.5);
+    float line = smoothstep(0.05 + 0.006 * hit, 0.0, c);
+    float band = exp(-pow((h - uScan * 2.5) * 2.6, 2.0)) * (1.0 - 0.7 * min(uScan, 1.0));
+    col = base;
+    col += uColA * line * (0.10 + 0.45 * uLow + 0.55 * uKick);
+    col += mix(uColA, uColB, 0.35) * line * band * 2.4;
+    col += uColA * band * 0.10;
+    col *= exp(-hit * 0.085);
+  }
+  return col;
+}
+
+/* 1: ring tunnel, rings swell on the kick */
+vec3 sceneTunnel(vec2 uv) {
+  float r = length(uv) + 1e-4;
+  float a = atan(uv.y, uv.x);
+  float tz = 0.55 / r + uPhase * 1.1;
+  float id = floor(tz);
+  float ring = smoothstep(0.10 + 0.14 * uKick, 0.0, abs(fract(tz) - 0.5));
+  float seg = step(0.42, fract(a / 6.2832 * 10.0 + hash(vec2(id, uSeed)) + uPhase * 0.05 * (hash(vec2(id, 9.0)) - 0.5)));
+  vec3 tint = mix(uColA, uColB, step(0.6, hash(vec2(id, uSeed + 2.0))));
+  vec3 col = tint * ring * (0.25 + 0.75 * seg) * (0.30 + 1.7 * uKick + 0.4 * uLow);
+  col *= smoothstep(0.03, 0.30, r);
+  col += uColB * uKick * 0.10 / (r * 6.0 + 0.25);
+  col += vec3(stars(uv * 0.5)) * 0.3 * uHigh;
+  return col;
+}
+
+/* 2: molten veins from domain-warped noise */
+vec3 sceneVeins(vec2 uv) {
+  vec2 p = uv * 2.1;
+  vec2 q = vec2(fbm(p + uSeed + uPhase * 0.09), fbm(p + 5.2 - uPhase * 0.07));
+  float f = fbm(p + 2.6 * q + uSeed);
+  float v = abs(f - 0.5);
+  float vein = smoothstep(0.018 + 0.035 * uKick, 0.0, v);
+  float halo = smoothstep(0.11, 0.0, v);
+  vec3 col = uColA * vein * (0.30 + 1.9 * uKick + 0.5 * uLow);
+  col += uColB * halo * (0.04 + 0.16 * uLow);
+  col += uColA * halo * 0.12 * uMid;
+  return col;
+}
+
+/* 3: floor grid with one light beam lit per beat */
+vec3 sceneBeams(vec2 uv) {
+  vec3 col = vec3(0.0);
+  float hz = -0.12;
+  if (uv.y < hz) {
+    float d = hz - uv.y;
+    float z = 0.35 / d;
+    vec2 g = vec2(uv.x * z * 1.5, z * 1.5 + uPhase * 1.4);
+    vec2 f = abs(fract(g) - 0.5);
+    float line = smoothstep(0.035 + 0.012 * z, 0.0, min(f.x, f.y));
+    float fade = exp(-z * 0.20);
+    col += uColA * line * fade * (0.22 + 1.3 * uKick);
+    float wave = exp(-pow(z * 0.35 - uScan * 3.2, 2.0) * 3.0) * (1.0 - 0.6 * min(uScan, 1.0));
+    col += uColB * line * wave * fade * 1.6;
+  } else {
+    for (int i = 0; i < 7; i++) {
+      float fi = float(i);
+      float x = (hash(vec2(fi, uSeed)) - 0.5) * 2.8;
+      float on = step(abs(mod(uBeat, 7.0) - fi), 0.5);
+      float w = 0.004 + 0.012 * on * uKick;
+      float b = w / (abs(uv.x - x) + w);
+      b *= b;
+      col += mix(uColB, uColA, hash(vec2(fi, 3.0))) * b * (0.10 + 1.7 * on * uKick) * smoothstep(hz, hz + 0.06, uv.y);
+    }
+    col += vec3(stars(uv)) * 0.5;
+  }
+  col += uColA * exp(-abs(uv.y - hz) * 42.0) * (0.25 + 1.1 * uKick);
+  return col;
+}
+
+/* 4: strobe. hard black and white, one simple shape per beat plus a full-frame hit */
+vec3 sceneStrobe(vec2 uv) {
+  float b = floor(uBeat);
+  float pat = floor(hash(vec2(b, uSeed)) * 4.0);
+  float m;
+  if (pat < 1.0) m = step(abs(uv.y), 0.05 + 0.28 * uKick);
+  else if (pat < 2.0) m = step(abs(length(uv) - 0.50 + 0.22 * uKick), 0.015 + 0.06 * uKick);
+  else if (pat < 3.0) m = step(0.5, fract(uv.x * 5.0 + b * 0.5)) * step(abs(uv.y), 0.55);
+  else m = step(abs(uv.x), 0.04 + 0.30 * uKick);
+  vec3 col = vec3(m * pow(uKick, 0.6) * 2.2);
+  col += vec3(uStrobe * 3.0);
+  col += uColB * 0.02 * (1.0 - m);
+  return col;
+}
+
+/* 5: two laser emitters, fans open on the kick */
+vec3 sceneLasers(vec2 uv) {
+  vec3 col = vec3(0.0);
+  for (int e = 0; e < 2; e++) {
+    float fe = float(e);
+    vec2 o = vec2(mix(-0.78, 0.78, fe), 0.60);
+    vec2 d = uv - o;
+    float r = length(d) + 1e-4;
+    float a = atan(d.x, -d.y);
+    float spread = 0.10 + 0.20 * uKick + 0.10 * uLow;
+    float sweep = sin(uPhase * 0.7 + fe * 3.1416 + uSeed) * 0.35 + mix(0.55, -0.55, fe);
+    vec3 tint = mix(uColA, uColB, fe);
+    for (int i = 0; i < 6; i++) {
+      float ba = sweep + (float(i) - 2.5) * spread;
+      float dist = abs(sin(a - ba)) * r;
+      float fwd = step(0.0, cos(a - ba));
+      float w = 0.0045 + 0.006 * uKick;
+      float bm = w / (dist + w);
+      col += tint * bm * bm * fwd * (0.55 + 1.6 * uKick) * exp(-r * 0.35);
+    }
+    col += tint * 0.004 / (r * r + 0.004) * (0.4 + uKick);
+  }
+  col += uColA * 0.06 * fbm(uv * 2.0 + vec2(uPhase * 0.1, 0.0)) * (0.3 + uLow);
+  return col;
+}
+
+/* 6: wall of vertical light bars, lit in patterns that step once per beat */
+vec3 sceneBars(vec2 uv) {
+  float x = uv.x * 7.0;
+  float id = floor(x);
+  float fx = fract(x) - 0.5;
+  float bar = smoothstep(0.34, 0.28, abs(fx));
+  float vert = smoothstep(0.72, 0.70, abs(uv.y));
+  float bt = floor(uBeat);
+  float pat = floor(hash(vec2(uSeed, 1.0)) * 3.0);
+  float lit;
+  if (pat < 1.0) lit = step(abs(mod(id + 16.0, 8.0) - mod(bt, 8.0)), 0.5);
+  else if (pat < 2.0) lit = step(0.55, hash(vec2(id, bt)));
+  else lit = step(mod(id + 16.0 + bt, 2.0), 0.5);
+  float seg = 0.55 + 0.45 * smoothstep(0.06, 0.12, abs(fract(uv.y * 9.0) - 0.5));
+  float inten = 0.035 + lit * (0.20 + 1.9 * uKick) + 0.15 * uHigh * hash(vec2(id, floor(uTime * 12.0)));
+  vec3 tint = mix(uColA, uColB, step(0.75, hash(vec2(id, uSeed))));
+  vec3 col = tint * bar * vert * inten * seg;
+  col += tint * lit * uKick * 0.07 * vert * (1.0 - bar);
+  return col;
+}
+
+/* 7: eclipse. a black disc with a corona that swells on the kick */
+vec3 sceneEclipse(vec2 uv) {
+  vec2 c = uv - vec2(0.0, 0.03);
+  float r = length(c);
+  float a = atan(c.y, c.x);
+  float R = 0.30 + 0.012 * uKick;
+  float s1 = fbm(vec2(a * 2.5 + uSeed, r * 2.0 - uPhase * 0.25)) + fbm(vec2(-a * 2.5 + uSeed + 7.0, r * 2.0 - uPhase * 0.25));
+  float s2 = fbm(vec2(a * 8.0 - uSeed, r * 5.0 - uPhase * 0.45));
+  float fall = exp(-max(r - R, 0.0) * (6.5 - 3.0 * uKick - 2.0 * uDrop));
+  float corona = fall * (0.20 + 0.55 * s1 + 0.45 * s2 * (0.4 + uMid));
+  float rim = exp(-abs(r - R) * 85.0) * (0.9 + 2.2 * uKick);
+  vec3 col = uColA * corona * (0.45 + 1.1 * uKick + 0.5 * uLow);
+  col += mix(uColA, vec3(1.0), 0.65) * rim;
+  col += vec3(stars(uv)) * 0.5 * smoothstep(R, R + 0.35, r);
+  col += uColB * 0.05 * exp(-abs(uv.y + 0.46) * 6.0) * (0.5 + uLow);
+  float disc = smoothstep(R + 0.003, R - 0.003, r);
+  vec3 surf = vec3(0.006, 0.005, 0.010) + uColB * 0.025 * fbm(c * 7.0 + uSeed) * (0.3 + uMid);
+  return mix(col, surf, disc);
+}
+
+/* 8: liquid metal. a slow mirror surface reflecting a bright horizon; a ring spreads from the centre on every beat */
+float liquidH(vec2 p) {
+  float h = 0.55 * fbm3(p * 0.75 + vec2(uPhase * 0.10, uSeed));
+  h += 0.10 * sin(p.x * 2.2 + p.y * 1.3 + uPhase * 0.5);
+  float r = length(p);
+  h += 0.07 * sin(r * 12.0 - uScan * 8.0) * exp(-r * 1.0) * (1.0 - min(uScan, 1.0));
+  return h;
+}
+vec3 chromeEnv(vec3 d) {
+  vec3 sky = mix(vec3(0.80, 0.84, 0.92), vec3(0.015, 0.02, 0.05), pow(clamp(d.y, 0.0, 1.0), 0.30));
+  vec3 gnd = mix(vec3(0.22, 0.22, 0.25), vec3(0.008, 0.008, 0.012), pow(clamp(-d.y, 0.0, 1.0), 0.22));
+  return mix(gnd, sky, smoothstep(-0.012, 0.012, d.y));
+}
+vec3 sceneLiquid(vec2 uv) {
+  vec2 p = uv * 1.5;
+  float e = 0.02;
+  vec3 n = normalize(vec3(liquidH(p - vec2(e, 0.0)) - liquidH(p + vec2(e, 0.0)),
+                          liquidH(p - vec2(0.0, e)) - liquidH(p + vec2(0.0, e)), 0.11));
+  vec3 rfl = reflect(vec3(0.0, 0.0, -1.0), n);
+  vec3 col = chromeEnv(rfl) * (0.50 + 0.25 * uLow);
+  float horizon = exp(-abs(rfl.y) * 16.0);
+  col += uColA * horizon * (0.25 + 1.6 * uKick);
+  float k1 = pow(max(dot(rfl, normalize(vec3(0.55, 0.55, -0.63))), 0.0), 14.0);
+  float k2 = pow(max(dot(rfl, normalize(vec3(-0.6, -0.35, -0.72))), 0.0), 8.0);
+  col += uColA * k1 * (0.9 + 2.2 * uKick);
+  col += uColB * k2 * (0.5 + 1.0 * uMid);
+  return col;
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  uv += uShake;
+  uv *= 1.0 - 0.07 * uPunch - 0.06 * uBuild;
+  vec3 col;
+  if (uScene == 0) col = sceneTerrain(uv);
+  else if (uScene == 1) col = sceneTunnel(uv);
+  else if (uScene == 2) col = sceneVeins(uv);
+  else if (uScene == 3) col = sceneBeams(uv);
+  else if (uScene == 4) col = sceneStrobe(uv);
+  else if (uScene == 5) col = sceneLasers(uv);
+  else if (uScene == 6) col = sceneBars(uv);
+  else if (uScene == 7) col = sceneEclipse(uv);
+  else col = sceneLiquid(uv);
+  col *= 0.30 + 0.70 * uEnergy;
+  col *= 1.0 + 0.6 * uDrop;
+  col *= 1.0 - 0.35 * dot(uv, uv);
+  col = 1.0 - exp(-col * 1.6);
+  col = pow(col, vec3(0.9));
+  gl_FragColor = vec4(max(col, 0.0), 1.0);
+}
+</script>
+
+<script id="fragFx" type="x-shader/x-fragment">
+precision mediump float;
+uniform sampler2D uSrc, uPrev;
+uniform vec2 uRes;
+uniform float uCA, uTrail;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec2 d = uv - 0.5;
+  vec2 off = d * uCA;
+  vec3 c = vec3(texture2D(uSrc, uv + off).r, texture2D(uSrc, uv).g, texture2D(uSrc, uv - off).b);
+  vec3 p = texture2D(uPrev, 0.5 + d * 0.993).rgb * uTrail;
+  gl_FragColor = vec4(max(c, p), 1.0);
+}
+</script>
+
+<script id="fragOut" type="x-shader/x-fragment">
+precision mediump float;
+uniform sampler2D uSrc;
+uniform vec2 uRes;
+uniform float uFlash, uTime;
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 c = texture2D(uSrc, uv).rgb;
+  c += vec3(1.0, 0.93, 0.85) * uFlash;
+  c += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) * 0.022;
+  gl_FragColor = vec4(c, 1.0);
+}
+</script>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* live capture only works when this file runs on the viewer's own machine, not inside a hosted frame */
+  var LIVE_OK = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  try { if (location.protocol === 'https:' && window.top === window.self) LIVE_OK = true; } catch (e) { /* framed by another site: stay off */ }
+  if (!LIVE_OK) {
+    $('sysBtn').hidden = true; $('micBtn').hidden = true; $('liveNote').hidden = true;
+    $('sysBtn').classList.remove('primary'); $('demoBtn').classList.add('primary');
+    $('status').textContent = '尚未播放，現在是預覽畫面。按「播放示範節拍」或把音檔拖進來。';
+  } else {
+    $('status').textContent = '尚未播放，現在是預覽畫面。按「跟著電腦聲音」開始。';
+  }
+
+  /* ---------- WebGL stage: scene -> feedback composite -> screen ---------- */
+  var canvas = $('gl');
+  var gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) { $('fatal').style.display = 'flex'; $('deck').style.display = 'none'; return; }
+
+  var VERT = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
+  function compile(type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  function program(fragId, names) {
+    var p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, $(fragId).textContent));
+    gl.bindAttribLocation(p, 0, 'p');
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    var u = {};
+    names.forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
+    return { p: p, u: u };
+  }
+  var P, FX, OUT;
+  try {
+    P = program('frag', ['uRes', 'uTime', 'uKick', 'uLow', 'uMid', 'uHigh', 'uBeat', 'uSeed', 'uPhase', 'uScan', 'uPunch', 'uShake', 'uColA', 'uColB', 'uScene', 'uEnergy', 'uBuild', 'uDrop', 'uStrobe']);
+    FX = program('fragFx', ['uSrc', 'uPrev', 'uRes', 'uCA', 'uTrail']);
+    OUT = program('fragOut', ['uSrc', 'uRes', 'uFlash', 'uTime']);
+  } catch (err) {
+    $('fatal').textContent = '畫面著色器在這台裝置上編譯失敗：' + err.message;
+    $('fatal').style.display = 'flex';
+    return;
+  }
+  var quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  function makeTarget(w, h) {
+    var t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    var f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { t: t, f: f };
+  }
+  function freeTarget(x) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); }
+  var T = null, renderScale = 1;
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.25) * renderScale;
+    var w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+    var h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+    if (!T || canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+      if (T) { freeTarget(T.s); freeTarget(T.a); freeTarget(T.b); }
+      T = { s: makeTarget(w, h), a: makeTarget(w, h), b: makeTarget(w, h) };
+    }
+  }
+  window.addEventListener('resize', resize);
+
+  /* ---------- scenes, styles, palettes ---------- */
+  var HARD = [4, 5, 6, 1, 3], CINE = [7, 8, 0, 2];
+  var PALETTES = [
+    [[1.00, 0.36, 0.06], [1.00, 0.74, 0.22]],   // 0 ember
+    [[0.62, 0.30, 1.00], [1.00, 0.20, 0.55]],   // 1 violet
+    [[0.25, 0.78, 1.00], [0.62, 0.38, 1.00]],   // 2 ice
+    [[1.00, 0.30, 0.10], [0.58, 0.30, 1.00]],   // 3 ember + violet
+    [[1.00, 0.72, 0.20], [1.00, 0.30, 0.08]],   // 4 gold
+    [[1.00, 1.00, 1.00], [1.00, 0.10, 0.08]],   // 5 white + red
+    [[1.00, 0.08, 0.05], [1.00, 0.32, 0.20]],   // 6 red
+    [[0.86, 0.93, 1.00], [0.30, 0.52, 1.00]]    // 7 cold white
+  ];
+  var HARD_PALS = [5, 6, 7, 2], CINE_PALS = [0, 1, 2, 3, 4];
+  var V = {
+    scene: 7, seed: 3.7, pal: 0, palTick: 0,
+    kick: 0, phase: 0, beat: 0, fullBeats: 0,
+    lastBeatPerf: -10, period: 60 / 128,
+    low: 0, mid: 0, high: 0,
+    shakeX: 0, shakeY: 0
+  };
+  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduceMotion) $('soft').checked = true;
+
+  var sceneBtns = Array.prototype.slice.call(document.querySelectorAll('.scene-btn'));
+  var pills = Array.prototype.slice.call(document.querySelectorAll('.scene'));
+  var onBoxes = Array.prototype.slice.call(document.querySelectorAll('input[data-on]'));
+  var onMap = {};
+  onBoxes.forEach(function (b) { onMap[b.dataset.on] = b; });
+  function enabled(i) { return onMap[i].checked; }
+  function setScene(i, reseed) {
+    V.scene = i;
+    if (reseed) {
+      V.seed = 1 + Math.random() * 40;
+      var pals = HARD.indexOf(i) >= 0 ? HARD_PALS : CINE_PALS;
+      V.pal = pals[(++V.palTick) % pals.length];
+    }
+    pills.forEach(function (el) { el.classList.toggle('current', Number(el.dataset.pill) === i); });
+    sceneBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(Number(b.dataset.scene) === i)); });
+  }
+  sceneBtns.forEach(function (b) { b.addEventListener('click', function () { setScene(Number(b.dataset.scene), true); }); });
+
+  function activeStyle() {
+    if ($('mix').value !== 'bpm') return 'own';
+    if (!bpm) return 'auto';
+    return bpm >= 130 ? 'hard' : 'cine';
+  }
+  /* scenes the auto-cut may use: only ticked ones; with BPM grouping on, the matching group first */
+  function pool() {
+    var hard = HARD.filter(enabled), cine = CINE.filter(enabled);
+    var list = hard.concat(cine);
+    var s = activeStyle();
+    if (s === 'hard' && hard.length) list = hard;
+    else if (s === 'cine' && cine.length) list = cine;
+    if (!audioActive()) list = list.filter(function (i) { return i !== 4; });   // no strobe while idle
+    return list;
+  }
+  function pickFrom(list) {
+    var c = list.filter(function (i) { return i !== V.scene; });
+    if (!c.length) c = list;
+    return c[Math.floor(Math.random() * c.length)];
+  }
+  function nextScene() { var list = pool(); if (list.length) setScene(pickFrom(list), true); }
+
+  /* ---------- audio graph ---------- */
+  var ctx = null, analyser = null, inputBus = null, volNode = null, fbuf = null;
+  var audioEl = new Audio(); audioEl.preload = 'auto';
+  var elSrc = null, objectUrl = null, noiseBuf = null;
+  var mode = 'idle';           // 'idle' | 'demo' | 'file' | 'live'
+  var liveStream = null, liveSrc = null, liveKind = '';
+  var demo = null;
+  var DEMO_BPM = 132;
+
+  function ensureCtx() {
+    if (!ctx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
+      inputBus = ctx.createGain();
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0;      // raw frames: we want the sudden jump, not a smoothed average
+      volNode = ctx.createGain();
+      volNode.gain.value = $('vol').value / 100;
+      inputBus.connect(analyser);            // files and the demo loop: analysed and heard
+      inputBus.connect(volNode);
+      volNode.connect(ctx.destination);
+      var silent = ctx.createGain();         // keeps the analyser running without sending live input to the speakers
+      silent.gain.value = 0;
+      analyser.connect(silent);
+      silent.connect(ctx.destination);
+      fbuf = new Float32Array(analyser.frequencyBinCount);
+      var n = Math.floor(ctx.sampleRate * 0.2);
+      noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate);
+      var d = noiseBuf.getChannelData(0);
+      for (var i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ctx.state === 'suspended') ctx.resume();
+  }
+
+  /* built-in loop: 8 bars full, 4 bars breakdown, 2 bars build-up, then the drop */
+  function kick(t) {
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(170, t);
+    o.frequency.exponentialRampToValueAtTime(46, t + 0.11);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.9, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.34);
+    o.connect(g); g.connect(inputBus);
+    o.start(t); o.stop(t + 0.36);
+  }
+  function burst(t, v, type, hz, len) {
+    var s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = noiseBuf;
+    f.type = type; f.frequency.value = hz;
+    g.gain.setValueAtTime(v, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + len);
+    s.connect(f); f.connect(g); g.connect(inputBus);
+    s.start(t); s.stop(t + len + 0.01);
+  }
+  function hat(t, v) { burst(t, v, 'highpass', 7500, 0.05); }
+  function snare(t, v) { burst(t, v, 'bandpass', 1900, 0.09); }
+  function bass(t, hz) {
+    var o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = 'sawtooth'; o.frequency.value = hz;
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(420, t);
+    f.frequency.exponentialRampToValueAtTime(120, t + 0.1);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.15, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.11);
+    o.connect(f); f.connect(g); g.connect(inputBus);
+    o.start(t); o.stop(t + 0.12);
+  }
+  function stab(t, v) {
+    [220, 261.6, 329.6].forEach(function (hz) {
+      var o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      o.type = 'square'; o.frequency.value = hz;
+      f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 1.2;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(v, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.22);
+      o.connect(f); f.connect(g); g.connect(inputBus);
+      o.start(t); o.stop(t + 0.24);
+    });
+  }
+  function demoStep(step, t) {
+    var s = step % 16, bar = Math.floor(step / 16) % 14;
+    if (bar < 8) {
+      if (s % 4 === 0) kick(t);
+      if (s % 4 === 2) hat(t, 0.22); else if (s % 2 === 1) hat(t, 0.06);
+      if (s % 4 !== 0) bass(t, bar % 4 === 3 ? 65.4 : 55);
+      if (bar >= 4 && (s === 3 || s === 10)) stab(t, 0.05);
+    } else if (bar < 12) {
+      if (s % 4 === 2) hat(t, 0.07);
+      if (s === 0 || s === 6 || s === 10) stab(t, 0.04);
+    } else {
+      var prog = ((bar - 12) * 16 + s) / 32;
+      if (bar === 13 || s % 2 === 0) snare(t, 0.10 + 0.30 * prog);
+      hat(t, 0.06 + 0.26 * prog);
+      if (s % 4 === 0) stab(t, 0.05 + 0.05 * prog);
+    }
+  }
+  function demoTick() {
+    var sixteenth = 60 / DEMO_BPM / 4;
+    while (demo.next < ctx.currentTime + 0.15) {
+      demoStep(demo.step, demo.next);
+      demo.next += sixteenth;
+      demo.step++;
+    }
+  }
+  function startDemo() {
+    ensureCtx();
+    stopLive();
+    audioEl.pause();
+    stopDemo();
+    resetDetector();
+    demo = { next: ctx.currentTime + 0.08, step: 0, timer: setInterval(demoTick, 40) };
+    mode = 'demo';
+    $('demoBtn').textContent = '停止示範節拍';
+    setStatus('正在播放<b>內建示範節拍</b>（' + DEMO_BPM + ' BPM）。約 15 秒後會進安靜段、漸強，再 drop。');
+    refreshPlayBtn();
+  }
+  function stopDemo() {
+    if (demo) { clearInterval(demo.timer); demo = null; }
+    $('demoBtn').textContent = '播放示範節拍';
+    if (mode === 'demo') mode = 'idle';
+  }
+
+  function loadFile(file) {
+    if (!file) return;
+    if (!/^(audio|video)\//.test(file.type) && !/\.(mp3|wav|flac|m4a|aac|ogg|opus|mp4)$/i.test(file.name)) {
+      setStatus('「' + escapeHtml(file.name) + '」不是音檔。請選 MP3、WAV、FLAC、M4A 這類檔案。');
+      return;
+    }
+    ensureCtx();
+    stopLive();
+    stopDemo();
+    resetDetector();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(file);
+    audioEl.src = objectUrl;
+    if (!elSrc) { elSrc = ctx.createMediaElementSource(audioEl); elSrc.connect(inputBus); }
+    mode = 'file';
+    $('seek').disabled = false;
+    var name = '<b>' + escapeHtml(file.name) + '</b>';
+    setStatus('正在播放 ' + name);
+    audioEl.play().catch(function () { setStatus('已載入 ' + name + '。按「播放」開始。'); });
+    refreshPlayBtn();
+  }
+  audioEl.addEventListener('error', function () {
+    if (mode === 'file') setStatus('這個檔案瀏覽器無法解碼。請換成 MP3 或 WAV 再試一次。');
+  });
+  audioEl.addEventListener('play', refreshPlayBtn);
+  audioEl.addEventListener('pause', refreshPlayBtn);
+  audioEl.addEventListener('ended', refreshPlayBtn);
+
+  function togglePlay() {
+    if (mode !== 'file') return;
+    ensureCtx();
+    if (audioEl.paused) audioEl.play().catch(function () {}); else audioEl.pause();
+  }
+  function refreshPlayBtn() {
+    var b = $('playBtn');
+    b.disabled = mode !== 'file';
+    b.textContent = (mode === 'file' && !audioEl.paused) ? '暫停' : '播放';
+  }
+  function audioActive() { return mode === 'demo' || mode === 'live' || (mode === 'file' && !audioEl.paused); }
+
+  /* ---------- live input: computer audio or an input device ---------- */
+  var RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  function stopLive() {
+    if (liveSrc) { try { liveSrc.disconnect(); } catch (e) {} liveSrc = null; }
+    if (liveStream) { liveStream.getTracks().forEach(function (t) { t.onended = null; t.stop(); }); liveStream = null; }
+    if (mode === 'live') mode = 'idle';
+    liveKind = '';
+    refreshLiveBtns();
+  }
+  function startLive(stream, kind, label) {
+    ensureCtx();
+    stopDemo();
+    audioEl.pause();
+    stopLive();
+    resetDetector();
+    liveStream = stream;
+    liveSrc = ctx.createMediaStreamSource(stream);
+    liveSrc.connect(analyser);
+    liveKind = kind;
+    mode = 'live';
+    stream.getTracks().forEach(function (t) {
+      t.onended = function () { stopLive(); setStatus('聲音來源已中斷，回到預覽畫面。'); refreshPlayBtn(); };
+    });
+    setStatus('正在跟著<b>' + escapeHtml(label) + '</b>。放音樂就會開始抓拍。');
+    refreshLiveBtns();
+    refreshPlayBtn();
+  }
+  function refreshLiveBtns() {
+    $('sysBtn').textContent = liveKind === 'sys' ? '停止跟隨' : '跟著電腦聲音';
+    $('micBtn').textContent = liveKind === 'mic' ? '停止輸入' : '音訊輸入裝置';
+  }
+  function captureSystem() {
+    if (liveKind === 'sys') { stopLive(); setStatus('已停止。現在是預覽畫面。'); return; }
+    var md = navigator.mediaDevices;
+    if (!md || !md.getDisplayMedia) { setStatus('這個瀏覽器不能擷取電腦聲音。請用電腦版 Chrome 或 Edge 開啟這個檔案。'); return; }
+    ensureCtx();
+    md.getDisplayMedia({ video: true, audio: RAW, systemAudio: 'include' }).then(function (stream) {
+      if (!stream.getAudioTracks().length) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        setStatus('有畫面但沒有聲音。再按一次，在分享視窗選「整個螢幕」或正在播音樂的分頁，並打開分享音訊的開關。');
+        return;
+      }
+      startLive(stream, 'sys', '電腦聲音');
+    }).catch(function (err) {
+      setStatus(err && err.name === 'NotAllowedError' ? '分享被取消或被瀏覽器擋下。再按一次並允許分享。' : '擷取失敗：' + (err && err.message ? escapeHtml(err.message) : '未知錯誤'));
+    });
+  }
+  function captureInput(deviceId) {
+    var md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia) { setStatus('這個瀏覽器不能使用音訊輸入裝置。請用電腦版 Chrome 或 Edge 開啟這個檔案。'); return; }
+    ensureCtx();
+    var audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    if (deviceId) audio.deviceId = { exact: deviceId };
+    md.getUserMedia({ audio: audio }).then(function (stream) {
+      var track = stream.getAudioTracks()[0];
+      startLive(stream, 'mic', track && track.label ? track.label : '音訊輸入裝置');
+      return md.enumerateDevices().then(function (list) {
+        var sel = $('dev'), cur = track && track.getSettings ? track.getSettings().deviceId : '';
+        sel.innerHTML = '';
+        list.filter(function (d) { return d.kind === 'audioinput'; }).forEach(function (d, i) {
+          var o = document.createElement('option');
+          o.value = d.deviceId; o.textContent = d.label || ('輸入裝置 ' + (i + 1));
+          if (d.deviceId === cur) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.hidden = sel.options.length < 2;
+      });
+    }).catch(function (err) {
+      setStatus(err && err.name === 'NotAllowedError' ? '沒有取得麥克風權限。請在瀏覽器網址列允許後再按一次。' : '無法開啟輸入裝置：' + (err && err.message ? escapeHtml(err.message) : '未知錯誤'));
+    });
+  }
+
+  function setStatus(html) { $('status').innerHTML = html; }
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmt(t) { if (!isFinite(t)) return '0:00'; var m = Math.floor(t / 60), s = Math.floor(t % 60); return m + ':' + (s < 10 ? '0' : '') + s; }
+
+  /* ---------- beat detector ----------
+     1. take the 30-150 Hz band (where a kick lives)
+     2. flux = how much that band grew since the previous frame
+     3. a beat is a flux spike above (recent average + k x recent spread), at most one per 0.24 s
+     4. tempo = average gap between recent beats, folded into 90-180 BPM
+     5. when no kick arrives on time, keep pulsing at the known tempo (a "ghost" beat) */
+  var HIST = 90, fluxHist = new Float32Array(HIST), histI = 0;
+  var prevLow = 0, peakFlux = 0, lastBeatAudio = -10, gaps = [], bpm = 0;
+  var fluxRef = 0, beatsSeen = 0, lastAnyBeat = -10, lastWasGhost = false, lastDrop = -100;
+  var maxLow = 1e-6, maxMid = 1e-6, maxHigh = 1e-6;
+  var M = 120, mFlux = new Float32Array(M), mThr = new Float32Array(M), mHit = new Uint8Array(M), mI = 0;
+
+  /* ---------- section tracker: full / break / build, plus the drop moment ---------- */
+  var SEC = { state: 'full', lowAvg: 0, lowRef: 1e-6, hiFast: 0, hiSlow: 0, quietT: 0, breakT: 0, silentT: 0, build: 0, drop: 0, energy: 1 };
+
+  function resetDetector() {
+    fluxHist.fill(0); histI = 0; prevLow = 0; peakFlux = 0; lastBeatAudio = -10; gaps = []; bpm = 0;
+    fluxRef = 0; beatsSeen = 0; lastAnyBeat = -10; lastWasGhost = false; lastDrop = -100;
+    maxLow = maxMid = maxHigh = 1e-6;
+    mFlux.fill(0); mThr.fill(0); mHit.fill(0);
+    SEC.state = 'full'; SEC.lowAvg = 0; SEC.lowRef = 1e-6; SEC.hiFast = 0; SEC.hiSlow = 0;
+    SEC.quietT = 0; SEC.breakT = 0; SEC.silentT = 0; SEC.build = 0; SEC.drop = 0; SEC.energy = 1;
+    V.fullBeats = 0;
+    $('bpm').textContent = '--';
+  }
+  function band(lo, hi) {
+    var binHz = ctx.sampleRate / analyser.fftSize;
+    var i0 = Math.max(1, Math.round(lo / binHz)), i1 = Math.min(fbuf.length - 1, Math.round(hi / binHz));
+    var s = 0;
+    for (var i = i0; i <= i1; i++) { var db = fbuf[i]; if (db > -120) s += Math.pow(10, db / 20); }
+    return s / (i1 - i0 + 1);
+  }
+
+  function fireDrop(now) {
+    lastDrop = now;
+    SEC.state = 'full'; SEC.build = 0; SEC.drop = 1; SEC.energy = 1; SEC.quietT = 0;
+    SEC.lowAvg = Math.max(SEC.lowAvg, SEC.lowRef * 0.6);
+    V.fullBeats = 0;
+    nextScene();
+  }
+  function updateSection(low, mid, high, dt, now) {
+    var useSec = $('sections').checked;
+    var audible = low > maxLow * 0.04 || mid > maxMid * 0.04 || high > maxHigh * 0.04;
+    SEC.lowAvg += (low - SEC.lowAvg) * (1 - Math.exp(-dt / 1.0));
+    SEC.lowRef = Math.max(SEC.lowRef * Math.exp(-dt / 60), SEC.lowAvg);
+    var mh = mid + high * 2;
+    SEC.hiFast += (mh - SEC.hiFast) * (1 - Math.exp(-dt / 1.0));
+    SEC.hiSlow += (mh - SEC.hiSlow) * (1 - Math.exp(-dt / 6.0));
+    var ratio = SEC.lowAvg / SEC.lowRef;
+
+    SEC.silentT = audible ? 0 : SEC.silentT + dt;
+    if (!useSec || SEC.silentT > 3) {
+      SEC.state = 'full'; SEC.build = 0; SEC.quietT = 0;
+    } else if (SEC.state === 'full') {
+      if (ratio < 0.4 && beatsSeen >= 8) {
+        SEC.quietT += dt;
+        if (SEC.quietT > 0.8) {
+          SEC.state = 'break'; SEC.breakT = 0; SEC.build = 0; SEC.hiSlow = SEC.hiFast;
+          var calm = CINE.filter(enabled);
+          if ($('mix').value === 'bpm' && calm.length && CINE.indexOf(V.scene) < 0) setScene(pickFrom(calm), true);
+        }
+      } else SEC.quietT = 0;
+    } else {
+      SEC.breakT += dt;
+      if (SEC.state === 'break' && SEC.breakT > 2 && SEC.hiFast > SEC.hiSlow * 1.15) SEC.state = 'build';
+      if (SEC.state === 'build') SEC.build = Math.min(1, SEC.build + dt / 6);
+      if (ratio > 0.62) {                          // the low end came back without a clean first kick
+        if (SEC.breakT > 3 && now - lastDrop > 8) fireDrop(now);
+        else { SEC.state = 'full'; SEC.build = 0; SEC.quietT = 0; }
+      }
+    }
+    SEC.drop *= Math.exp(-dt / 0.9);
+    var target = SEC.state === 'full' ? 1 : 0.42 + 0.45 * SEC.build;
+    SEC.energy += (target - SEC.energy) * (1 - Math.exp(-dt / 0.4));
+    return SEC.silentT < 1.5;
+  }
+
+  function analyse(dt) {
+    analyser.getFloatFrequencyData(fbuf);
+    var low = band(30, 150), mid = band(300, 2500), high = band(5000, 12000);
+    var flux = Math.max(0, low - prevLow);
+    prevLow = low;
+    var now = ctx.currentTime;
+    var audible = updateSection(low, mid, high, dt, now);
+
+    var mean = 0, i;
+    for (i = 0; i < HIST; i++) mean += fluxHist[i];
+    mean /= HIST;
+    var sd = 0;
+    for (i = 0; i < HIST; i++) { var dv = fluxHist[i] - mean; sd += dv * dv; }
+    sd = Math.sqrt(sd / HIST);
+    peakFlux = Math.max(peakFlux * 0.997, flux);
+    var k = 3.6 - ($('sens').value / 100) * 2.8;           // slider right = lower threshold
+    var thr = Math.max(mean + k * sd, peakFlux * 0.22, 1e-5);
+    var hit = flux > thr && low > 0.001 && (now - lastBeatAudio) > 0.24;
+    fluxHist[histI++ % HIST] = flux;
+
+    var inBreak = SEC.state !== 'full';
+    if (hit && inBreak && fluxRef > 0 && flux < 0.4 * fluxRef) hit = false;   // ignore faint low-end bumps inside a breakdown
+
+    mFlux[mI] = flux; mThr[mI] = thr; mHit[mI] = hit ? 1 : 0; mI = (mI + 1) % M;
+
+    if (hit) {
+      var gap = now - lastBeatAudio;
+      lastBeatAudio = now;
+      beatsSeen++;
+      if (!inBreak) fluxRef = fluxRef ? fluxRef + (flux - fluxRef) * 0.12 : flux;
+      if (gap < 2) {
+        while (gap < 60 / 180) gap *= 2;
+        while (gap > 60 / 90) gap /= 2;
+        gaps.push(gap);
+        if (gaps.length > 16) gaps.shift();
+        if (gaps.length >= 4) {
+          var sorted = gaps.slice().sort(function (a, b) { return a - b; });
+          var med = sorted[Math.floor(sorted.length / 2)];
+          var sum = 0, cnt = 0;
+          for (var gi = 0; gi < sorted.length; gi++) {
+            if (Math.abs(sorted[gi] - med) < med * 0.12) { sum += sorted[gi]; cnt++; }
+          }
+          var avg = cnt ? sum / cnt : med;
+          bpm = 60 / avg;
+          V.period = avg;
+          $('bpm').textContent = String(Math.round(bpm));
+        }
+      }
+      if (inBreak && SEC.breakT > 3 && now - lastDrop > 8 && $('sections').checked) fireDrop(now);
+      var strength = fluxRef ? Math.max(0.5, Math.min(1.15, flux / fluxRef)) : 1;
+      if (SEC.drop > 0.9) strength = 1.3;
+      var resync = lastWasGhost && (now - lastAnyBeat) < 0.3 * V.period;
+      lastAnyBeat = now; lastWasGhost = false;
+      if (resync) { V.kick = Math.max(V.kick, strength); V.lastBeatPerf = performance.now() / 1000; }
+      else onBeat(strength, false);
+    } else if (bpm > 0 && beatsSeen >= 8 && audible && now >= lastAnyBeat + V.period * (lastWasGhost ? 1.0 : 1.18)) {
+      lastAnyBeat += V.period;                       // stay on the grid the real kicks set
+      if (now - lastAnyBeat > V.period) lastAnyBeat = now;
+      lastWasGhost = true;
+      onBeat(inBreak ? 0.32 + 0.55 * SEC.build : 0.6, true);
+    }
+
+    maxLow = Math.max(maxLow * 0.9995, low); maxMid = Math.max(maxMid * 0.9995, mid); maxHigh = Math.max(maxHigh * 0.9995, high);
+    V.low += (low / maxLow - V.low) * 0.35;
+    V.mid += (mid / maxMid - V.mid) * 0.30;
+    V.high += (high / maxHigh - V.high) * 0.45;
+  }
+
+  var dots = Array.prototype.slice.call($('dots').children);
+  var bpmEl = $('bpm');
+  function onBeat(strength, ghost) {
+    V.kick = strength;
+    V.beat++;
+    V.lastBeatPerf = performance.now() / 1000;
+    var soft = $('soft').checked;
+    if ($('shake').checked && !soft) {
+      V.shakeX = (Math.random() - 0.5) * 0.02 * strength;
+      V.shakeY = (Math.random() - 0.5) * 0.02 * strength;
+    }
+    if (SEC.state === 'full') {
+      V.fullBeats++;
+      var every = Number($('cut').value);
+      if (every > 0 && V.fullBeats % every === 0) nextScene();
+    }
+    var pos = (V.beat - 1) % 4;
+    dots.forEach(function (d, i) { d.classList.toggle('on', i === pos); });
+    if (!ghost) {
+      bpmEl.classList.add('hit');
+      setTimeout(function () { bpmEl.classList.remove('hit'); }, 90);
+    }
+  }
+
+  /* ---------- readout chips ---------- */
+  var secEl = $('sec'), styleEl = $('styleChip'), lastSecKey = '', lastStyle = '';
+  function refreshChips() {
+    var key = !audioActive() ? 'idle' : SEC.drop > 0.35 ? 'drop' : SEC.state;
+    if (key !== lastSecKey) {
+      lastSecKey = key;
+      secEl.dataset.s = key;
+      secEl.textContent = { idle: '預覽', full: '全開', 'break': '安靜段', build: '漸強', drop: 'DROP' }[key];
+    }
+    var s = activeStyle();
+    if (s !== lastStyle) { lastStyle = s; styleEl.textContent = { hard: '硬派', cine: '電影感', auto: '依 BPM', own: '不分組' }[s]; }
+  }
+
+  /* ---------- detection meter ---------- */
+  var meter = $('meter'), m2 = meter.getContext('2d');
+  function drawMeter() {
+    var w = meter.width, h = meter.height, bw = w / M, i, peak = 1e-6;
+    for (i = 0; i < M; i++) peak = Math.max(peak, mFlux[i], mThr[i]);
+    m2.clearRect(0, 0, w, h);
+    for (i = 0; i < M; i++) {
+      var j = (mI + i) % M;
+      var bh = Math.min(1, mFlux[j] / peak) * (h - 6);
+      m2.fillStyle = mHit[j] ? '#ff6a1f' : 'rgba(244,236,229,0.38)';
+      m2.fillRect(i * bw, h - bh - 2, Math.max(1, bw - 1), bh + (mHit[j] ? 2 : 0));
+    }
+    var ty = h - 2 - Math.min(1, mThr[(mI + M - 1) % M] / peak) * (h - 6);
+    m2.fillStyle = '#a57bff';
+    m2.fillRect(0, ty, w, 2);
+  }
+
+  /* ---------- frame loop ---------- */
+  var last = performance.now(), emaMs = 16, frames = 0, idleClock = 0, t0 = last;
+  function draw() { gl.drawArrays(gl.TRIANGLES, 0, 3); }
+  function frame(nowMs) {
+    var dt = Math.min(0.1, (nowMs - last) / 1000);
+    last = nowMs;
+    emaMs += ((dt * 1000) - emaMs) * 0.05;
+    if (++frames % 90 === 0) {
+      if (emaMs > 24 && renderScale > 0.4) renderScale = Math.max(0.4, renderScale * 0.82);
+      else if (emaMs < 13 && renderScale < 1) renderScale = Math.min(1, renderScale * 1.12);
+    }
+    resize();
+
+    var active = audioActive() && ctx;
+    if (active) {
+      analyse(dt);
+    } else {
+      // nothing playing: a quiet 120 BPM pulse so the stage is not a black rectangle
+      idleClock += dt;
+      SEC.state = 'full'; SEC.energy = 1; SEC.build = 0; SEC.drop = 0;
+      if (idleClock > 0.5) { idleClock = 0; V.period = 0.5; onBeat(0.55, true); }
+      V.low += (0.25 - V.low) * 0.05; V.mid += (0.1 - V.mid) * 0.05; V.high += (0.05 - V.high) * 0.05;
+    }
+    refreshChips();
+
+    var soft = $('soft').checked;
+    V.kick *= Math.exp(-dt * 7);
+    V.shakeX *= Math.exp(-dt * 14); V.shakeY *= Math.exp(-dt * 14);
+    V.phase += dt * (0.55 + 1.4 * V.low) * (0.45 + 0.55 * SEC.energy) * (1 + 1.6 * SEC.build);
+    var age = nowMs / 1000 - V.lastBeatPerf;
+    var scan = Math.min(1.3, age / Math.max(0.2, V.period));
+    var flashAmt = ($('flash').value / 100) * (soft ? 0.15 : 1);
+    var kickOut = soft ? V.kick * 0.6 : V.kick;
+    var jx = V.shakeX, jy = V.shakeY;
+    if ($('shake').checked && !soft && SEC.build > 0) {
+      jx += (Math.random() - 0.5) * 0.008 * SEC.build * SEC.build;
+      jy += (Math.random() - 0.5) * 0.008 * SEC.build * SEC.build;
+    }
+    var strobe = (active && V.scene === 4 && age < 0.045) ? (soft ? 0.12 : 1) * Math.min(1, V.kick * 1.4) : 0;
+    var pal = PALETTES[V.pal];
+    var w = canvas.width, h = canvas.height;
+    gl.viewport(0, 0, w, h);
+
+    // pass 1: the scene
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.s.f);
+    gl.useProgram(P.p);
+    gl.uniform2f(P.u.uRes, w, h);
+    gl.uniform1f(P.u.uTime, (nowMs - t0) / 1000);
+    gl.uniform1f(P.u.uKick, kickOut);
+    gl.uniform1f(P.u.uLow, V.low);
+    gl.uniform1f(P.u.uMid, V.mid);
+    gl.uniform1f(P.u.uHigh, V.high);
+    gl.uniform1f(P.u.uBeat, V.beat);
+    gl.uniform1f(P.u.uSeed, V.seed);
+    gl.uniform1f(P.u.uPhase, V.phase);
+    gl.uniform1f(P.u.uScan, scan);
+    gl.uniform1f(P.u.uPunch, $('punch').checked ? V.kick * (soft ? 0.4 : 1) : 0);
+    gl.uniform2f(P.u.uShake, jx, jy);
+    gl.uniform3f(P.u.uColA, pal[0][0], pal[0][1], pal[0][2]);
+    gl.uniform3f(P.u.uColB, pal[1][0], pal[1][1], pal[1][2]);
+    gl.uniform1i(P.u.uScene, V.scene);
+    gl.uniform1f(P.u.uEnergy, SEC.energy);
+    gl.uniform1f(P.u.uBuild, SEC.build);
+    gl.uniform1f(P.u.uDrop, soft ? SEC.drop * 0.4 : SEC.drop);
+    gl.uniform1f(P.u.uStrobe, strobe);
+    draw();
+
+    // pass 2: colour fringing + trails, written to the buffer the next frame reads back
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.a.f);
+    gl.useProgram(FX.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.s.t); gl.uniform1i(FX.u.uSrc, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.b.t); gl.uniform1i(FX.u.uPrev, 1);
+    gl.uniform2f(FX.u.uRes, w, h);
+    gl.uniform1f(FX.u.uCA, $('ca').checked ? (0.003 + 0.016 * V.kick + 0.03 * SEC.drop + 0.006 * SEC.build) * (soft ? 0.4 : 1) : 0);
+    gl.uniform1f(FX.u.uTrail, $('trail').checked && V.scene !== 4 && V.scene !== 8 ? Math.pow(0.80 + 0.12 * SEC.build, dt * 60) : 0);
+    draw();
+
+    // pass 3: to the screen, with the flash and grain that must not smear into the trails
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(OUT.p);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.a.t); gl.uniform1i(OUT.u.uSrc, 0);
+    gl.uniform2f(OUT.u.uRes, w, h);
+    gl.uniform1f(OUT.u.uFlash, flashAmt * (V.kick * V.kick * 0.55 + SEC.drop * SEC.drop * 0.5));
+    gl.uniform1f(OUT.u.uTime, (nowMs - t0) / 1000);
+    draw();
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    var tmp = T.a; T.a = T.b; T.b = tmp;
+
+    drawMeter();
+    if (mode === 'file' && !seeking) {
+      var d = audioEl.duration || 0;
+      $('seek').value = d ? Math.round(audioEl.currentTime / d * 1000) : 0;
+      $('time').textContent = fmt(audioEl.currentTime) + ' / ' + fmt(d);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- controls ---------- */
+  var seeking = false;
+  $('sysBtn').addEventListener('click', captureSystem);
+  $('micBtn').addEventListener('click', function () {
+    if (liveKind === 'mic') { stopLive(); $('dev').hidden = true; setStatus('已停止。現在是預覽畫面。'); } else captureInput('');
+  });
+  $('dev').addEventListener('change', function () { captureInput(this.value); });
+  $('demoBtn').addEventListener('click', function () {
+    if (mode === 'demo') { stopDemo(); setStatus('已停止。現在是預覽畫面。'); refreshPlayBtn(); } else startDemo();
+  });
+  $('file').addEventListener('change', function (e) { loadFile(e.target.files[0]); e.target.value = ''; });
+  $('playBtn').addEventListener('click', togglePlay);
+  $('vol').addEventListener('input', function () { if (volNode) volNode.gain.value = this.value / 100; });
+  $('seek').addEventListener('input', function () {
+    seeking = true;
+    if (audioEl.duration) audioEl.currentTime = this.value / 1000 * audioEl.duration;
+  });
+  $('seek').addEventListener('change', function () {
+    seeking = false;
+    fluxHist.fill(0); prevLow = 0; peakFlux = 0; lastBeatAudio = -10; lastAnyBeat = -10; lastWasGhost = false;
+    SEC.state = 'full'; SEC.build = 0; SEC.quietT = 0;
+  });
+  function saveTicks() {
+    try {
+      localStorage.setItem('beatviz-scenes', JSON.stringify({
+        off: onBoxes.filter(function (b) { return !b.checked; }).map(function (b) { return b.dataset.on; }),
+        auto: $('mix').value === 'bpm'
+      }));
+    } catch (e) { /* storage may be unavailable; the ticks still work for this visit */ }
+  }
+  function refreshTicks() {
+    pills.forEach(function (el) { el.classList.toggle('off', !enabled(el.dataset.pill)); });
+  }
+  onBoxes.forEach(function (b) {
+    b.addEventListener('change', function () {
+      refreshTicks(); saveTicks();
+      if (!b.checked && Number(b.dataset.on) === V.scene) nextScene();
+    });
+  });
+  Array.prototype.slice.call(document.querySelectorAll('.group-toggle')).forEach(function (g) {
+    g.addEventListener('click', function () {
+      var ids = g.dataset.group === 'hard' ? HARD : CINE;
+      var allOn = ids.every(enabled);
+      ids.forEach(function (i) { onMap[i].checked = !allOn; });
+      refreshTicks(); saveTicks();
+      if (!enabled(V.scene)) nextScene();
+    });
+  });
+  $('mix').addEventListener('change', function () { saveTicks(); if (pool().indexOf(V.scene) < 0) nextScene(); });
+  try {
+    var saved = JSON.parse(localStorage.getItem('beatviz-scenes') || 'null');
+    if (saved) {
+      (saved.off || []).forEach(function (id) { if (onMap[id]) onMap[id].checked = false; });
+      $('mix').value = saved.auto === false ? 'all' : 'bpm';
+    }
+  } catch (e) { /* start with everything ticked */ }
+  refreshTicks();
+  setScene(V.scene, false);
+  if (!enabled(V.scene)) nextScene();
+
+  function toggleFullscreen() {
+    var el = document.documentElement;
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (el.requestFullscreen) { var p = el.requestFullscreen(); if (p && p.catch) p.catch(function () {}); }
+    } catch (err) { /* the host frame may refuse fullscreen */ }
+  }
+  $('fsBtn').addEventListener('click', toggleFullscreen);
+  function toggleUi(force) { document.body.classList.toggle('hide-ui', force); }
+  $('hideBtn').addEventListener('click', function (e) { e.stopPropagation(); toggleUi(true); });
+  canvas.addEventListener('click', function () { toggleUi(false); });
+
+  var KEY_SCENES = [4, 5, 6, 1, 3, 7, 8, 0, 2];
+  document.addEventListener('keydown', function (e) {
+    var tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'select') return;
+    if (e.code === 'Space') { e.preventDefault(); if (mode === 'file') togglePlay(); else if (mode !== 'live') $('demoBtn').click(); }
+    else if (e.key >= '1' && e.key <= '9') setScene(KEY_SCENES[Number(e.key) - 1], true);
+    else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+    else if (e.key === 'h' || e.key === 'H') toggleUi();
+  });
+
+  var dragDepth = 0;
+  window.addEventListener('dragenter', function (e) { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+  window.addEventListener('dragleave', function () { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) {
+    e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+    if (e.dataTransfer && e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+  });
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
