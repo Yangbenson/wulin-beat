@@ -222,6 +222,7 @@ body.dragging .drop { display: flex; }
       </select>
     </label>
     <label class="ctl">靈敏度<input id="sens" type="range" min="0" max="100" value="55"></label>
+    <label class="ctl">拍點提前<input id="lead" type="range" min="0" max="250" value="80"></label>
     <label class="ctl">閃光強度<input id="flash" type="range" min="0" max="100" value="45"></label>
     <label class="ctl"><input id="sections" type="checkbox" checked>段落偵測</label>
     <label class="ctl"><input id="ca" type="checkbox" checked>色散</label>
@@ -897,6 +898,7 @@ void main() {
         setStatus('有畫面但沒有聲音。再按一次，在分享視窗選「整個螢幕」或正在播音樂的分頁，並打開分享音訊的開關。');
         return;
       }
+      stream.getVideoTracks().forEach(function (tr) { if (tr.applyConstraints) tr.applyConstraints({ frameRate: 1, width: 320, height: 180 }).catch(function () {}); });
       startLive(stream, 'sys', '電腦聲音');
     }).catch(function (err) {
       setStatus(err && err.name === 'NotAllowedError' ? '分享被取消或被瀏覽器擋下。再按一次並允許分享。' : '擷取失敗：' + (err && err.message ? escapeHtml(err.message) : '未知錯誤'));
@@ -940,6 +942,7 @@ void main() {
   var HIST = 90, fluxHist = new Float32Array(HIST), histI = 0;
   var prevLow = 0, peakFlux = 0, lastBeatAudio = -10, gaps = [], bpm = 0;
   var fluxRef = 0, beatsSeen = 0, lastAnyBeat = -10, lastWasGhost = false, lastDrop = -100;
+  var nextBeatT = 0, lastFiredT = -10, lastRealT = -10, lastRealStr = 1, offGrid = 0;
   var maxLow = 1e-6, maxMid = 1e-6, maxHigh = 1e-6;
   var M = 120, mFlux = new Float32Array(M), mThr = new Float32Array(M), mHit = new Uint8Array(M), mI = 0;
 
@@ -949,6 +952,7 @@ void main() {
   function resetDetector() {
     fluxHist.fill(0); histI = 0; prevLow = 0; peakFlux = 0; lastBeatAudio = -10; gaps = []; bpm = 0;
     fluxRef = 0; beatsSeen = 0; lastAnyBeat = -10; lastWasGhost = false; lastDrop = -100;
+    nextBeatT = 0; lastFiredT = -10; lastRealT = -10; lastRealStr = 1; offGrid = 0;
     maxLow = maxMid = maxHigh = 1e-6;
     mFlux.fill(0); mThr.fill(0); mHit.fill(0);
     SEC.state = 'full'; SEC.lowAvg = 0; SEC.lowRef = 1e-6; SEC.hiFast = 0; SEC.hiSlow = 0;
@@ -1029,6 +1033,7 @@ void main() {
     fluxHist[histI++ % HIST] = flux;
 
     var inBreak = SEC.state !== 'full';
+    var clockOn = bpm > 0 && beatsSeen >= 8;
     if (hit && inBreak && fluxRef > 0 && flux < 0.4 * fluxRef) hit = false;   // ignore faint low-end bumps inside a breakdown
 
     mFlux[mI] = flux; mThr[mI] = thr; mHit[mI] = hit ? 1 : 0; mI = (mI + 1) % M;
@@ -1057,17 +1062,33 @@ void main() {
         }
       }
       if (inBreak && SEC.breakT > 3 && now - lastDrop > 8 && $('sections').checked) fireDrop(now);
+      var droppedNow = lastDrop === now;
       var strength = fluxRef ? Math.max(0.5, Math.min(1.15, flux / fluxRef)) : 1;
-      if (SEC.drop > 0.9) strength = 1.3;
-      var resync = lastWasGhost && (now - lastAnyBeat) < 0.3 * V.period;
-      lastAnyBeat = now; lastWasGhost = false;
-      if (resync) { V.kick = Math.max(V.kick, strength); V.lastBeatPerf = performance.now() / 1000; }
-      else onBeat(strength, false);
-    } else if (bpm > 0 && beatsSeen >= 8 && audible && now >= lastAnyBeat + V.period * (lastWasGhost ? 1.0 : 1.18)) {
-      lastAnyBeat += V.period;                       // stay on the grid the real kicks set
-      if (now - lastAnyBeat > V.period) lastAnyBeat = now;
-      lastWasGhost = true;
-      onBeat(inBreak ? 0.32 + 0.55 * SEC.build : 0.6, true);
+      if (droppedNow) strength = 1.3;
+      lastRealT = now; lastRealStr = strength;
+      if (droppedNow || !clockOn) {
+        // tempo not known yet, or the drop itself: react to the hit directly
+        onBeat(strength, false);
+        lastFiredT = now; nextBeatT = now + V.period; offGrid = 0;
+      } else {
+        // tempo known: a detected kick only steers the clock that drives the visuals
+        var kk = Math.round((now - nextBeatT) / V.period), err = now - (nextBeatT + kk * V.period);
+        if (Math.abs(err) < 0.2 * V.period) { nextBeatT += err * 0.4; offGrid = 0; }
+        else if (++offGrid >= 2) {
+          nextBeatT = now + V.period; offGrid = 0;
+          if (now - lastFiredT > 0.45 * V.period) { onBeat(strength, false); lastFiredT = now; }
+        }
+      }
+    }
+    if (clockOn && audible) {
+      // fire each beat slightly before the kick is due to be detected, to cancel the capture and drawing delay
+      var lead = Number($('lead').value) / 1000;
+      if (now >= nextBeatT - lead) {
+        var real = now - lastRealT < 1.6 * V.period;
+        lastFiredT = now; nextBeatT += V.period;
+        if (nextBeatT - lead < now) nextBeatT = now + V.period;     // after a stall, never fire a burst of late beats
+        onBeat(real && !inBreak ? Math.max(0.8, lastRealStr) : (inBreak ? 0.32 + 0.55 * SEC.build : 0.6), !real);
+      }
     }
 
     maxLow = Math.max(maxLow * 0.9995, low); maxMid = Math.max(maxMid * 0.9995, mid); maxHigh = Math.max(maxHigh * 0.9995, high);

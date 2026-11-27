@@ -127,7 +127,7 @@ body.dragging .drop { display: flex; }
     <div class="bpm-side">
       <span class="bpm-label">BPM</span>
       <div class="dots" id="dots"><i></i><i></i><i></i><i></i></div>
-      <div class="chips"><span class="chip" id="sec" data-s="full">預覽</span><span class="chip" id="matchChip" hidden>少林棍 對 武當劍</span></div>
+      <div class="chips"><span class="chip" id="sec" data-s="full">預覽</span><span class="chip" id="fps">-- 格</span><span class="chip" id="matchChip" hidden>少林棍 對 武當劍</span></div>
     </div>
     <div class="bpm-num" id="bpm">--</div>
   </div>
@@ -266,12 +266,13 @@ body.dragging .drop { display: flex; }
       </select>
     </label>
     <label class="ctl">靈敏度<input id="sens" type="range" min="0" max="100" value="55"></label>
+    <label class="ctl">拍點提前<input id="lead" type="range" min="0" max="250" value="80"></label>
     <label class="ctl">閃光強度<input id="flash" type="range" min="0" max="100" value="40"></label>
     <label class="ctl"><input id="sections" type="checkbox" checked>段落偵測</label>
     <label class="ctl"><input id="shake" type="checkbox" checked>震動</label>
     <label class="ctl"><input id="soft" type="checkbox">柔和模式</label>
   </div>
-  <p class="note">打勾的背景和派系才會出場，點背景名字可以馬上切過去。「俯角」拉大是更從上往下看，拉小才看得到地平線和遠山。<span id="liveNote">「跟著電腦聲音」請用電腦版 Chrome 或 Edge，在分享視窗打開分享音訊的開關。</span>「頻閃定格」會讓整個畫面瞬間反白，對閃光敏感請開柔和模式。「全頻」是人物消失，整個畫面換成頻閃形狀、光柱或燈條。快捷鍵：空白鍵播放、1 到 5 換背景、G 立刻全頻、F 全螢幕、H 隱藏面板。</p>
+  <p class="note">打勾的背景和派系才會出場，點背景名字可以馬上切過去。「俯角」拉大是更從上往下看，拉小才看得到地平線和遠山。畫面比聲音慢就把「拍點提前」往右拉，比聲音快就往左拉。<span id="liveNote">「跟著電腦聲音」請用電腦版 Chrome 或 Edge，在分享視窗打開分享音訊的開關。</span>「頻閃定格」會讓整個畫面瞬間反白，對閃光敏感請開柔和模式。「全頻」是人物消失，整個畫面換成頻閃形狀、光柱或燈條。快捷鍵：空白鍵播放、1 到 5 換背景、G 立刻全頻、F 全螢幕、H 隱藏面板。</p>
 </div>
 
 <div class="drop">放開就載入音檔</div>
@@ -723,9 +724,9 @@ void main() {
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
 
-  var W = 2, H = 2;
+  var W = 2, H = 2, renderScale = 1;
   function resize() {
-    var dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.25) * renderScale;
     var w = Math.max(2, Math.floor(stage.clientWidth * dpr)), h = Math.max(2, Math.floor(stage.clientHeight * dpr));
     if (!T || canvas.width !== w || canvas.height !== h) {
       canvas.width = fg.width = w; canvas.height = fg.height = h;
@@ -856,6 +857,8 @@ void main() {
     p[13] = name === 'charge' || name === 'guard' ? 0.25 * f.twSign : f.twSign * (attack ? 0.75 + 0.25 * Math.random() : 0.45);
     f.yawT = p[13] * 0.55;
     f.tgt = p;
+    for (var q = 0; q < p.length; q++) { var gap = p[q] - f.cur[q]; f.cur[q] += gap * 0.7; f.vel[q] = gap * 6; }
+    f.yaw += (f.yawT - f.yaw) * 0.6;
   }
 
   var L = new Fighter(1, SCHOOLS[0]), R = new Fighter(-1, SCHOOLS[1]);
@@ -1175,6 +1178,7 @@ void main() {
         setStatus('有畫面但沒有聲音。再按一次，在分享視窗選「整個螢幕」或正在播音樂的分頁，並打開分享音訊的開關。');
         return;
       }
+      stream.getVideoTracks().forEach(function (tr) { if (tr.applyConstraints) tr.applyConstraints({ frameRate: 1, width: 320, height: 180 }).catch(function () {}); });
       startLive(stream, 'sys', '電腦聲音');
     }).catch(function (err) {
       setStatus(err && err.name === 'NotAllowedError' ? '分享被取消或被瀏覽器擋下。再按一次並允許分享。' : '擷取失敗：' + (err && err.message ? escapeHtml(err.message) : '未知錯誤'));
@@ -1220,6 +1224,7 @@ void main() {
   var HIST = 90, fluxHist = new Float32Array(HIST), histI = 0;
   var prevLow = 0, peakFlux = 0, lastBeatAudio = -10, gaps = [], bpm = 0;
   var fluxRef = 0, beatsSeen = 0, lastAnyBeat = -10, lastWasGhost = false, lastDrop = -100;
+  var nextBeatT = 0, lastFiredT = -10, lastRealT = -10, lastRealStr = 1, offGrid = 0;
   var maxLow = 1e-6, maxMid = 1e-6, maxHigh = 1e-6;
   var M = 120, mFlux = new Float32Array(M), mThr = new Float32Array(M), mHit = new Uint8Array(M), mI = 0;
 
@@ -1229,6 +1234,7 @@ void main() {
   function resetDetector() {
     fluxHist.fill(0); histI = 0; prevLow = 0; peakFlux = 0; lastBeatAudio = -10; gaps = []; bpm = 0;
     fluxRef = 0; beatsSeen = 0; lastAnyBeat = -10; lastWasGhost = false; lastDrop = -100;
+    nextBeatT = 0; lastFiredT = -10; lastRealT = -10; lastRealStr = 1; offGrid = 0;
     maxLow = maxMid = maxHigh = 1e-6;
     mFlux.fill(0); mThr.fill(0); mHit.fill(0);
     SEC.state = 'full'; SEC.lowAvg = 0; SEC.lowRef = 1e-6; SEC.hiFast = 0; SEC.hiSlow = 0;
@@ -1308,6 +1314,7 @@ void main() {
     fluxHist[histI++ % HIST] = flux;
 
     var inBreak = SEC.state !== 'full';
+    var clockOn = bpm > 0 && beatsSeen >= 8;
     if (hit && inBreak && fluxRef > 0 && flux < 0.4 * fluxRef) hit = false;   // ignore faint low-end bumps inside a breakdown
 
     mFlux[mI] = flux; mThr[mI] = thr; mHit[mI] = hit ? 1 : 0; mI = (mI + 1) % M;
@@ -1336,17 +1343,33 @@ void main() {
         }
       }
       if (inBreak && SEC.breakT > 3 && now - lastDrop > 8 && $('sections').checked) fireDrop(now);
+      var droppedNow = lastDrop === now;
       var strength = fluxRef ? Math.max(0.5, Math.min(1.15, flux / fluxRef)) : 1;
-      if (SEC.drop > 0.9) strength = 1.3;
-      var resync = lastWasGhost && (now - lastAnyBeat) < 0.3 * V.period;
-      lastAnyBeat = now; lastWasGhost = false;
-      if (resync) { V.kick = Math.max(V.kick, strength); V.lastBeatPerf = performance.now() / 1000; }
-      else onBeat(strength, false);
-    } else if (bpm > 0 && beatsSeen >= 8 && audible && now >= lastAnyBeat + V.period * (lastWasGhost ? 1.0 : 1.18)) {
-      lastAnyBeat += V.period;                       // stay on the grid the real kicks set
-      if (now - lastAnyBeat > V.period) lastAnyBeat = now;
-      lastWasGhost = true;
-      onBeat(inBreak ? 0.32 + 0.55 * SEC.build : 0.6, true);
+      if (droppedNow) strength = 1.3;
+      lastRealT = now; lastRealStr = strength;
+      if (droppedNow || !clockOn) {
+        // tempo not known yet, or the drop itself: react to the hit directly
+        onBeat(strength, false);
+        lastFiredT = now; nextBeatT = now + V.period; offGrid = 0;
+      } else {
+        // tempo known: a detected kick only steers the clock that drives the visuals
+        var kk = Math.round((now - nextBeatT) / V.period), err = now - (nextBeatT + kk * V.period);
+        if (Math.abs(err) < 0.2 * V.period) { nextBeatT += err * 0.4; offGrid = 0; }
+        else if (++offGrid >= 2) {
+          nextBeatT = now + V.period; offGrid = 0;
+          if (now - lastFiredT > 0.45 * V.period) { onBeat(strength, false); lastFiredT = now; }
+        }
+      }
+    }
+    if (clockOn && audible) {
+      // fire each beat slightly before the kick is due to be detected, to cancel the capture and drawing delay
+      var lead = Number($('lead').value) / 1000;
+      if (now >= nextBeatT - lead) {
+        var real = now - lastRealT < 1.6 * V.period;
+        lastFiredT = now; nextBeatT += V.period;
+        if (nextBeatT - lead < now) nextBeatT = now + V.period;     // after a stall, never fire a burst of late beats
+        onBeat(real && !inBreak ? Math.max(0.8, lastRealStr) : (inBreak ? 0.32 + 0.55 * SEC.build : 0.6), !real);
+      }
     }
 
     maxLow = Math.max(maxLow * 0.9995, low); maxMid = Math.max(maxMid * 0.9995, mid); maxHigh = Math.max(maxHigh * 0.9995, high);
@@ -1910,10 +1933,16 @@ void main() {
   }
 
   /* ---------- frame loop ---------- */
-  var last = performance.now(), idleClock = 0, t0 = last;
+  var last = performance.now(), idleClock = 0, t0 = last, emaMs = 16, frameNo = 0, fpsEl = $('fps');
   function frame(nowMs) {
     var dt = Math.min(0.1, (nowMs - last) / 1000);
+    emaMs += ((nowMs - last) - emaMs) * 0.05;
     last = nowMs;
+    if (++frameNo % 45 === 0) {
+      fpsEl.textContent = Math.round(1000 / emaMs) + ' 格';
+      if (emaMs > 21 && renderScale > 0.5) renderScale = Math.max(0.5, renderScale * 0.85);
+      else if (emaMs < 12.5 && renderScale < 1) renderScale = Math.min(1, renderScale * 1.1);
+    }
     resize();
     var t = (nowMs - t0) / 1000;
     var active = audioActive() && ctx;
@@ -1971,7 +2000,7 @@ void main() {
       var steps = Math.max(1, Math.ceil(dt * 120)), hstep = dt / steps, q, st;
       for (st = 0; st < steps; st++) {
         for (q = 0; q < f.cur.length; q++) {
-          f.vel[q] += ((f.tgt[q] - f.cur[q]) * 520 - f.vel[q] * 26) * hstep;
+          f.vel[q] += ((f.tgt[q] - f.cur[q]) * 700 - f.vel[q] * 34) * hstep;
           f.cur[q] += f.vel[q] * hstep;
         }
       }
@@ -2174,7 +2203,7 @@ void main() {
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.b.t); gl.uniform1i(FX.u.uPrev, 1);
     gl.uniform2f(FX.u.uRes, W, H);
     gl.uniform1f(FX.u.uCA, $('fxCA').checked ? (0.003 + 0.016 * V.kick + 0.03 * SEC.drop + 0.006 * SEC.build) * (soft ? 0.4 : 1) : 0);
-    gl.uniform1f(FX.u.uTrail, $('fxTrail').checked && !(fullOn && V.fullMode === 0) ? Math.pow(0.50 + 0.25 * SEC.build, dt * 60) : 0);
+    gl.uniform1f(FX.u.uTrail, $('fxTrail').checked && !(fullOn && V.fullMode === 0) ? Math.pow(0.30 + 0.30 * SEC.build, dt * 60) : 0);
     var punchZ = $('fxPunch').checked ? 0.05 * V.kick * (soft ? 0.4 : 1) : 0;
     // side view has no camera to move, so zooming in there enlarges the finished picture instead
     gl.uniform1f(FX.u.uZoom, tilt || fullOn ? punchZ : 1 - (1 - punchZ) / Math.max(1, zEff));
